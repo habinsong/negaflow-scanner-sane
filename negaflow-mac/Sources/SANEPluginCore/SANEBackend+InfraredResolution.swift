@@ -4,11 +4,32 @@ import ImageIO
 
 /// 적외선 패스가 본 스캔과 같은 해상도를 지원하지 않는 장치를 위한 처리.
 ///
-/// Epson Perfection V500 Photo 는 Infrared 모드에서 800 dpi 와 1600 dpi 만 받는다. 본 스캔이
+/// Epson Perfection V500 Photo 는 Infrared 모드에서 800, 1600, 3200(x2400) dpi 만 받는다. 본 스캔이
 /// 6400 dpi 이면 IR 패스를 같은 해상도로 요청할 수 없어 스캔 전체가 실패했다. 이 경우 IR 을
 /// 장치가 받는 가장 가까운 해상도로 읽고, 본 스캔과 같은 픽셀 격자로 늘려 돌려준다. IR 채널은
 /// 먼지 위치를 알려 주는 측정값이라 본 스캔보다 낮은 해상도에서 읽어도 지오메트리는 같다.
 extension SANEBackend {
+
+    /// IR 패스를 본 스캔 격자에 맞춰 다시 그려야 하는 장치인가.
+    ///
+    /// Epson Perfection V500 Photo(`GT-X770`) 하나다. 이 기종의 IR 패스만 Epson 인터프리터를
+    /// 거쳐서, Infrared 모드의 해상도 목록이 본 스캔과 다르고(800/1600/3200) 같은 해상도에서도
+    /// 컬러 패스와 몇 픽셀 어긋난다.
+    ///
+    /// **백엔드가 아니라 모델로 가른다.** V700/V750(`GT-X900`)과 V800/V850(`GT-X980`)의 IR 패스는
+    /// 본 스캔과 같은 격자로 들어오고, 실기로 검증된 동작이다. 해상도 목록이 다른지는 Infrared
+    /// 모드로 장치를 한 번 더 열어야 보이는데, 스캔 도중의 그 추가 open 이 검증된 기종의 획득을
+    /// 건드린다(§canReuseSinglePassOptionsDump). 그래서 그 기종들은 조회도 재샘플링도 하지 않고
+    /// 지금까지의 경로를 그대로 쓴다. 패치한 `epson2` 도 같은 모델 이름으로 IR 모드를 연다
+    /// (`e2_model(s, "GT-X770")`).
+    ///
+    /// `scanimage -L` 은 이 기종을 `GT-X770` 으로 보고한다. 판매명으로 들어오는 경우를 위해
+    /// `V500` 도 받는다. 장치 정체를 모르면(nil) 재격자화하지 않는다.
+    static func needsInfraredRegrid(_ media: MediaSelection) -> Bool {
+        guard let model = media.expectedDeviceIdentity?.model else { return false }
+        let normalized = model.uppercased().replacingOccurrences(of: " ", with: "")
+        return normalized.contains("GT-X770") || normalized.contains("V500")
+    }
 
     /// 요청 해상도가 목록에 없을 때 IR 패스에 쓸 해상도.
     ///
@@ -21,16 +42,14 @@ extension SANEBackend {
 
     /// IR 패스의 해상도를 정한다. nil 이면 본 스캔과 같은 해상도를 쓴다.
     ///
-    /// epson2 에만 적용한다. 장치를 한 번 더 여는 일이 전용 필름 스캐너의 다음 획득을 깰 수
-    /// 있어(§canReuseSinglePassOptionsDump), 다른 백엔드는 지금처럼 같은 해상도로 요청한다.
+    /// `needsInfraredRegrid` 인 장치에만 적용한다. 장치를 한 번 더 여는 일이 이미 검증된 기종의
+    /// 다음 획득을 깰 수 있어(§canReuseSinglePassOptionsDump), 다른 장치는 지금처럼 본 스캔과
+    /// 같은 해상도로 한 번만 요청한다.
     func infraredResolutionOverride(
         options: ScanOptions,
         media: MediaSelection
     ) async -> Int? {
-        let backend = Self.backendName(
-            of: options.scannerID.replacingOccurrences(of: "sane-", with: "")
-        )
-        guard backend == "epson2",
+        guard Self.needsInfraredRegrid(media),
               case .separateMode(let infraredMode) = media.irStrategy,
               let requested = media.resolvedDPI,
               let devname = try? await resolveDeviceAddress(

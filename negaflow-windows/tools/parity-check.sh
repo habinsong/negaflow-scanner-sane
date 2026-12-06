@@ -10,7 +10,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+# 저장소를 macOS/Windows 트리로 나눈 뒤의 경로다. Swift 패키지는 negaflow-mac/ 에,
+# Windows 어댑터는 negaflow-windows/ 에 있다.
+WIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd "$WIN_ROOT/../negaflow-mac" && pwd -P)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -23,12 +26,31 @@ command -v c++    >/dev/null || { echo "C++ 컴파일러가 필요하다"; exit 
 echo "swift build (-enable-testing) …" >&2
 ( cd "$ROOT" && swift build -Xswiftc -enable-testing >/dev/null )
 
+# SwiftPM 산출물 배치는 빌드 시스템마다 다르다. 둘 다 받는다. 어느 쪽이든 저장소의
+# 실제 오브젝트를 링크한다는 성질은 같다.
+#
+#   native:     .build/<triple>/debug/{Modules,SANEPluginCore.build/*.o}
+#   swiftbuild: .build/debug -> out/Products/Debug/{*.swiftmodule,SANEPluginCore.o}
 BUILD_DIR="$(find "$ROOT/.build" -maxdepth 2 -type d -name debug -path '*apple-macos*' | head -1)"
+if [ -z "$BUILD_DIR" ] && [ -d "$ROOT/.build/debug" ]; then
+    BUILD_DIR="$(cd "$ROOT/.build/debug" && pwd -P)"
+fi
 [ -n "$BUILD_DIR" ] || { echo "빌드 산출물을 찾지 못했다"; exit 2; }
 
-MODULES="$BUILD_DIR/Modules"
-OBJ_DIR="$BUILD_DIR/SANEPluginCore.build"
-[ -d "$OBJ_DIR" ] || { echo "SANEPluginCore 오브젝트를 찾지 못했다: $OBJ_DIR"; exit 2; }
+if [ -d "$BUILD_DIR/Modules" ]; then
+    MODULES="$BUILD_DIR/Modules"
+else
+    MODULES="$BUILD_DIR"
+fi
+
+SWIFT_OBJECTS=()
+if [ -d "$BUILD_DIR/SANEPluginCore.build" ]; then
+    while IFS= read -r object; do SWIFT_OBJECTS+=("$object"); done \
+        < <(find "$BUILD_DIR/SANEPluginCore.build" -name '*.o')
+elif [ -f "$BUILD_DIR/SANEPluginCore.o" ]; then
+    SWIFT_OBJECTS=("$BUILD_DIR/SANEPluginCore.o")
+fi
+[ "${#SWIFT_OBJECTS[@]}" -gt 0 ] || { echo "SANEPluginCore 오브젝트를 찾지 못했다: $BUILD_DIR"; exit 2; }
 
 # WireProtocol.swift 는 SANEPluginCore 가 아니라 **실행 파일 타깃**에 있어
 # @testable import 로 닿지 않는다. 그래서 그 파일을 여기 함께 컴파일한다 —
@@ -37,12 +59,12 @@ OBJ_DIR="$BUILD_DIR/SANEPluginCore.build"
 # 파일이 둘 이상이면 Swift 는 최상위 코드를 `main.swift` 에서만 허용한다.
 # 그래서 **하네스 쪽만** main.swift 로 복사한다 — 하네스는 검증 대상이 아니고
 # 매 실행마다 저장소에서 새로 복사되므로 낡을 수 없다.
-cp "$ROOT/windows/tools/parity_reference.swift" "$WORK/main.swift"
+cp "$WIN_ROOT/tools/parity_reference.swift" "$WORK/main.swift"
 swiftc -enable-testing -I "$MODULES" \
     -o "$WORK/swift_dump" \
     "$WORK/main.swift" \
     "$ROOT/Sources/negaflow-scanner-sane/WireProtocol.swift" \
-    $(find "$OBJ_DIR" -name '*.o') \
+    "${SWIFT_OBJECTS[@]}" \
     -framework CoreImage -framework CoreGraphics -framework ImageIO
 
 # --- C++ 쪽 ----------------------------------------------------------------
@@ -97,11 +119,15 @@ else
     echo "RapidJSON 없음 — wire/parse 블록을 건너뛴다 (brew install rapidjson)" >&2
 fi
 
-c++ -std=c++20 -O2 -ffp-contract=off -I"$ROOT/windows/src" -o "$WORK/cpp_dump" \
-    $(find "$ROOT/windows/src" -name '*.cpp' \
+# 플랫폼 계층(<windows.h>)은 뺀다. CMakeLists 가 macOS 에서도 빌드하는 순수 계층과 같은 목록이다.
+WIN_ONLY_EXCLUDE=(-not -path '*/src/app/*' -not -name 'main.cpp' -not -name 'win_sink.cpp'
+                  -not -name 'watchdog.cpp' -not -name 'cancel.cpp' -not -name 'child.cpp')
+
+c++ -std=c++20 -O2 -ffp-contract=off -I"$WIN_ROOT/src" -o "$WORK/cpp_dump" \
+    $(find "$WIN_ROOT/src" -name '*.cpp' "${WIN_ONLY_EXCLUDE[@]}" \
         "${TIFF_EXCLUDE[@]+"${TIFF_EXCLUDE[@]}"}" \
         "${RJ_EXCLUDE[@]+"${RJ_EXCLUDE[@]}"}") \
-    "$ROOT/windows/tests/parity_dump.cpp" \
+    "$WIN_ROOT/tests/parity_dump.cpp" \
     "${TIFF_FLAGS[@]+"${TIFF_FLAGS[@]}"}" \
     "${RJ_FLAGS[@]+"${RJ_FLAGS[@]}"}"
 

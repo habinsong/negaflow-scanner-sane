@@ -4,7 +4,7 @@ _realname=sane
 pkgbase=mingw-w64-${_realname}
 pkgname=("${MINGW_PACKAGE_PREFIX}-${_realname}")
 pkgver=1.4.0
-pkgrel=6
+pkgrel=7
 pkgdesc="Scanner Access Now Easy ― Backends. (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clang64' 'clangarm64')
@@ -43,9 +43,11 @@ source=("https://gitlab.com/sane-project/backends/-/archive/${pkgver}/backends-$
         "012-genesys-upstream-opticfilm.patch"
         "013-opticfilm-7400-v1-wait-for-park.patch"
         "014-coolscan-depth-list.patch"
-        "015-gl128-libcxx-constexpr-pair.patch")
+        "015-gl128-libcxx-constexpr-pair.patch"
+        "016-epson2-v500-interpreter.patch")
 sha256sums=('813ef8818a498cbb11615f657cd6dc66536ef34df4a557d9cd63086622f6123d'
             'c7d84a80d4f91000024562500b95de165b8200bae66f48d807e9f07e7e8f4bb2'
+            'SKIP'
             'SKIP'
             'SKIP'
             'SKIP'
@@ -78,6 +80,7 @@ prepare() {
   patch -p1 -i "${srcdir}"/013-opticfilm-7400-v1-wait-for-park.patch
   patch -p1 -i "${srcdir}"/014-coolscan-depth-list.patch
   patch -p1 -i "${srcdir}"/015-gl128-libcxx-constexpr-pair.patch
+  patch -p1 -i "${srcdir}"/016-epson2-v500-interpreter.patch
 
   # https://gitlab.com/sane-project/backends/-/issues/440
   printf "%s\n" "$pkgver" > .tarball-version

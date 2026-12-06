@@ -48,6 +48,8 @@ negaflow 只是跨进程和它交换 JSON。
 运行，重开 negaflow，批准插件即可。macOS 上安装程序会通过 Homebrew 一并准备好 SANE。Windows 上
 SANE 的可执行文件已经在安装包里。
 
+macOS 安装程序不会因推测的 SDK 路径而阻止安装。需要开发工具时，由 Homebrew 报告实际错误。Windows 安装后的设备检测仅用于诊断。未找到设备或可选驱动设置失败，不会将已完成的插件安装判为失败。
+
 | 平台 | 页面 |
 |---|---|
 | macOS | [在 macOS 上安装](negaflow-mac/docs/README_zh-Hans.md) |

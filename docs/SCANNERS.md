@@ -24,7 +24,7 @@ Homebrew's stock SANE 1.4.0 without them.
 | Plustek OpticFilm 9000i Ai, USB `07b3:182f` | None | Unsupported | Not treated as usable |
 | Plustek OpticFilm 120, 120 Pro, 135, 135i | None | Unsupported | Not treated as usable |
 | Epson Perfection V700/V750 (GT-X900), V800/V850 (GT-X980) | `epson2` | Good | Transparency source and positioned flatbed area when reported |
-| Epson Perfection V500 Photo (GT-X770, USB `04b8:0130`) | `epson2`, patched SANE only | Checked on hardware: flatbed, transparency, 16-bit, infrared | Needs Epson's ICA driver on the Mac, see below |
+| Epson Perfection V500 Photo (GT-X770, USB `04b8:0130`) | `epson2`, patched SANE only | macOS checked on hardware by its contributor: flatbed, transparency, 16-bit, infrared. Windows not checked on hardware | Needs Epson's own driver installed (ICA on the Mac, EPSON Scan on Windows), see below |
 | Nikon Coolscan LS-40 ED, LS-50 ED, LS-5000 ED (USB) | `coolscan3`, `coolscan2` | Complete (LS-40), Minimal (LS-50), Untested (LS-5000) | Dedicated film-scanner path with the limits below; not checked on hardware |
 | Nikon Coolscan LS-4000 ED, LS-8000 ED (IEEE 1394 / FireWire) | `coolscan3`, `coolscan2` through SBP-2 | Good on Linux | Not usable on macOS 26; Windows and macOS 14/15 unverified, see below |
 | Nikon Coolscan LS-30, LS-2000 (SCSI) | `coolscan3` | Complete (LS-30), Good (LS-2000) | Needs a SCSI host adapter |
@@ -72,10 +72,19 @@ Two more identification traps are worth knowing.
 
 The V500 Photo does not speak plain ESC/I on the USB bus, so stock `epson2` cannot open it. SANE's
 documented route is the `epkowa` backend with Epson's `iscan-plugin-gt-x770`, which exists only for
-Linux on i386 and amd64. Patched SANE instead loads the interpreter that Epson's macOS ICA driver
-already contains.
+Linux on i386 and amd64. Patched SANE instead loads the interpreter that Epson's own driver already
+contains. Support for this scanner was contributed by Manuel de Prada, who checked it on his own
+V500 Photo under macOS.
 
-- Install Epson's scanner driver (the ICA driver for the V500 from Epson's website, which VueScan
+- On macOS this needs the `mac26` installer. On Windows it needs Epson's EPSON Scan driver for the
+  V500 (version 3.7.7.0 from Epson's support site was used to work this out). That driver installs
+  the 64-bit interpreter `esxuin7c.dll` and the firmware `esfw7c.bin` in `C:\Windows\System32`, and
+  the patched `epson2` loads both from there. `EPSON2_INTERPRETER` and `EPSON2_FIRMWARE` override the
+  paths. If the scanner has not loaded its firmware since it was switched on, the backend uploads
+  it the same way Epson's driver does. The plugin installer does not rebind the V500; it reaches the
+  scanner through the driver Epson installed. The Windows path follows Epson's driver step by step
+  but has not been checked on hardware yet.
+- On the Mac, install Epson's scanner driver (the ICA driver for the V500 from Epson's website, which VueScan
   also asks for). The patched `epson2` loads `Interpreter 7C` from
   `/Library/Image Capture/Devices/EPSON Scanner.app`. The file belongs to Epson and is not part of
   this repository or the installers. `EPSON2_INTERPRETER` overrides the path.
@@ -95,8 +104,11 @@ already contains.
   specks in the color image, in eight bands along the frame, fitted with a line), shifts the infrared,
   and reports the shift in the scan warnings. With too little dust to measure, it leaves the infrared
   unshifted and says so.
-- Close VueScan and Image Capture before scanning, because either holds the scanner exclusively. An
-  aborted scan can leave the scanner unresponsive until its power is cycled.
+- The resampling and the shift apply to the V500 Photo only, on both platforms. The plugin
+  recognizes it by the model name `GT-X770`. On the V700/V750/V800/V850 the infrared pass is read
+  once at the resolution of the color scan and handed over untouched, as before.
+- Close VueScan, Image Capture and EPSON Scan before scanning, because each holds the scanner
+  exclusively. An aborted scan can leave the scanner unresponsive until its power is cycled.
 
 ## Nikon Coolscan
 
@@ -142,7 +154,7 @@ removal switch that runs inside the backend is not reported as an IR channel.
 | OpticFilm 8200i, newer units `07b3:1825` | Not available | SANE's GL128 code has no infrared pass yet | No |
 | OpticFilm 8100 V2, 8300i, 9000i | Not available | No SANE backend | No |
 | Epson V700/V750/V800/V850 with the `mac26` installer | Available when `scanimage -A` reports the infrared mode | Separate `Infrared` mode pass from the patched `epson2` | Yes |
-| Epson V500 Photo with the `mac26` installer and Epson's ICA driver | Available | Separate `Infrared` mode pass through Epson's interpreter at 800, 1600 or 3200 x 2400 dpi, resampled to the size of the color scan | Yes |
+| Epson V500 Photo with the `mac26` installer or on Windows, with Epson's own driver installed | Available | Separate `Infrared` mode pass through Epson's interpreter at 800, 1600 or 3200 x 2400 dpi, resampled to the size of the color scan | Yes |
 | Epson V700/V750/V800/V850 with stock `epson2` | Not available | Stock builds keep `SANE_FRAME_IR` compiled out | No |
 | Nikon `coolscan3` with `--infrared` | Not available through `scanimage` | `coolscan3` returns one `SANE_FRAME_RGBI` frame, which `scanimage` 1.4 does not split into RGB and IR TIFF files | No |
 | Reflecta/PIE with `--clean-image` only | Not available as an IR channel | Dust removal happens inside the backend | No |

@@ -671,13 +671,12 @@ extension SANEBackend {
             return (nil, ["Infrared pass produced an unreadable image; IR channel dropped."])
         }
         var warnings: [String] = []
-        let backend = Self.backendName(
-            of: options.scannerID.replacingOccurrences(of: "sane-", with: "")
-        )
-        // epson2(V500 Photo)의 IR 은 800/1600/3200(x2400) dpi 로만 읽혀 본 스캔과 픽셀 격자가 다를 수
-        // 있다. 다른 백엔드는 격자가 달라지면 아래 검증에서 실패하도록 그대로 둔다.
+        // V500 Photo 의 IR 은 800/1600/3200(x2400) dpi 로만 읽혀 본 스캔과 픽셀 격자가 다를 수 있고,
+        // 같은 격자에서도 컬러 패스와 어긋난다(§needsInfraredRegrid). 그 기종만 여기서 맞춘다.
+        // V700~V850 을 비롯한 다른 장치는 IR 파일에 손대지 않고, 격자가 다르면 지금처럼 아래
+        // 검증에서 실패한다.
         let (mainWidth, mainHeight) = Self.imageSize(at: mainOutputURL)
-        if backend == "epson2", mainWidth > 0, mainHeight > 0 {
+        if Self.needsInfraredRegrid(media), mainWidth > 0, mainHeight > 0 {
             // IR 패스는 컬러 패스와 스캔마다 다른 양만큼 어긋난다. 먼지로 이동량을 재서 맞춘다.
             let registration = try? Self.estimateInfraredRegistration(colorURL: mainOutputURL, infraredURL: irURL)
             let resized = (w, h) != (mainWidth, mainHeight)

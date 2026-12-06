@@ -24,6 +24,7 @@ verwendet das reguläre SANE 1.4.0 von Homebrew ohne diese Patches.
 | Plustek OpticFilm 9000i Ai, USB `07b3:182f` | Keines | Unsupported | Nicht als nutzbar behandelt |
 | Plustek OpticFilm 120, 120 Pro, 135, 135i | Keines | Unsupported | Nicht als nutzbar behandelt |
 | Epson Perfection V700/V750 (GT-X900), V800/V850 (GT-X980) | `epson2` | Good | Durchlichtquelle und positionierter Flachbettbereich, wenn gemeldet |
+| Epson Perfection V500 Photo (GT-X770, USB `04b8:0130`) | `epson2`, nur gepatchtes SANE | macOS vom Beitragenden an echter Hardware geprüft: Flachbett, Durchlicht, 16 Bit, Infrarot. Windows nicht an echter Hardware geprüft | Braucht Epsons eigenen Treiber (ICA auf dem Mac, EPSON Scan unter Windows), siehe unten |
 | Nikon Coolscan LS-40 ED, LS-50 ED, LS-5000 ED (USB) | `coolscan3`, `coolscan2` | Complete (LS-40), Minimal (LS-50), Untested (LS-5000) | Dedizierter Filmscanner mit den Einschränkungen unten; nicht an Hardware geprüft |
 | Nikon Coolscan LS-4000 ED, LS-8000 ED (IEEE 1394 / FireWire) | `coolscan3`, `coolscan2` über SBP-2 | Good unter Linux | Unter macOS 26 nicht nutzbar; Windows und macOS 14/15 ungeprüft, siehe unten |
 | Nikon Coolscan LS-30, LS-2000 (SCSI) | `coolscan3` | Complete (LS-30), Good (LS-2000) | Benötigt einen SCSI-Hostadapter |
@@ -70,6 +71,48 @@ Zwei weitere Stolperfallen bei der Identifikation sind wichtig.
 - `epson2` kennt Epson-Scanner unter ihren japanischen Modellnamen. `scanimage -L` meldet einen
   Perfection V800/V850 als `GT-X980` und einen V700/V750 als `GT-X900`. Das ist derselbe Scanner.
 
+## Epson Perfection V500 Photo
+
+Der V500 Photo spricht auf dem USB-Bus kein gewöhnliches ESC/I, deshalb kann das reguläre `epson2` ihn
+nicht öffnen. Der von SANE dokumentierte Weg ist das Backend `epkowa` mit Epsons
+`iscan-plugin-gt-x770`, das es nur für Linux auf i386 und amd64 gibt. Das gepatchte SANE lädt
+stattdessen den Interpreter, den Epsons eigener Treiber bereits enthält. Die Unterstützung für diesen
+Scanner hat Manuel de Prada beigetragen und an seinem eigenen V500 Photo unter macOS geprüft.
+
+- Unter macOS braucht es den `mac26`-Installer. Unter Windows braucht es Epsons EPSON-Scan-Treiber für
+  den V500 (für die Analyse wurde Version 3.7.7.0 von Epsons Supportseite verwendet). Dieser Treiber
+  legt den 64-Bit-Interpreter `esxuin7c.dll` und die Firmware `esfw7c.bin` in `C:\Windows\System32`
+  ab, und das gepatchte `epson2` lädt beide von dort. `EPSON2_INTERPRETER` und `EPSON2_FIRMWARE`
+  überschreiben die Pfade. Hat der Scanner seit dem Einschalten keine Firmware geladen, lädt das Backend
+  sie so hoch, wie es Epsons Treiber tut. Der Plug-in-Installer bindet den V500 nicht um; er erreicht
+  den Scanner über den Treiber, den Epson installiert hat. Der Windows-Weg folgt Schritt für Schritt
+  Epsons Treiber, ist aber noch nicht an echter Hardware geprüft.
+- Auf dem Mac installiere Epsons Scannertreiber (den ICA-Treiber für den V500 von Epsons Website, den
+  auch VueScan verlangt). Das gepatchte `epson2` lädt `Interpreter 7C` aus
+  `/Library/Image Capture/Devices/EPSON Scanner.app`. Die Datei gehört Epson und ist weder Teil dieses
+  Repositorys noch der Installer. `EPSON2_INTERPRETER` überschreibt den Pfad.
+- `scanimage -L` listet den Scanner als `GT-X770`. Die reguläre `epson2.conf` genügt, weil der Patch die
+  USB-ID in die Liste des Backends aufnimmt.
+- Der Durchlichtbereich misst 68,58 x 236,98 mm. Position und Größe außerhalb davon werden mit
+  `Invalid argument` abgelehnt.
+- Der Scanner meldet 200, 400, 800, 1600 und 6400 dpi, mit 8 oder 16 Bit. Bei `Negative Film`
+  gleicht der Scanner die Orangemaske aus und invertiert das Bild nicht.
+- Der Infrarotdurchlauf läuft mit 800, 1600 oder 3200 dpi als Graubild mit 8 oder 16 Bit. Bei 3200 dpi
+  liest der Scanner 2400 Zeilen pro Zoll, die Pixel sind also nicht quadratisch. Solange der Modus
+  `Infrared` ist, listet `scanimage -A` nur diese drei Auflösungen. Für einen Farbscan mit anderer
+  Auflösung (etwa 6400 dpi) liest das Plug-in Infrarot mit der nächstniedrigeren Auflösung, rechnet es
+  auf die Pixelgröße des Farbscans um und meldet das in den Scanwarnungen.
+- Der Infrarotdurchlauf ist um einige Pixel gegen den Farbdurchlauf versetzt, und der Versatz ändert
+  sich von Scan zu Scan. Nach jedem Infrarotdurchlauf misst das Plug-in ihn am Staub (Infrarot-Staubkarte
+  gegen dunkle Punkte im Farbbild, in acht Streifen entlang des Bildes, mit einer Geraden angepasst),
+  verschiebt das Infrarot und meldet die Verschiebung in den Scanwarnungen. Ist zu wenig Staub zum Messen
+  da, bleibt das Infrarot unverschoben, und das Plug-in sagt es.
+- Umrechnung und Verschiebung gelten auf beiden Plattformen nur für den V500 Photo. Das Plug-in erkennt
+  ihn am Modellnamen `GT-X770`. Beim V700/V750/V800/V850 wird der Infrarotdurchlauf wie bisher einmal mit
+  der Auflösung des Farbscans gelesen und unverändert weitergegeben.
+- Schließe VueScan, Digitale Bilder und EPSON Scan vor dem Scannen, denn jedes belegt den Scanner
+  exklusiv. Ein abgebrochener Scan kann den Scanner bis zum Aus- und Einschalten unansprechbar machen.
+
 ## Nikon Coolscan
 
 Mit diesem Plug-in wurde noch kein Coolscan an Hardware geprüft. Das Folgende stammt aus dem
@@ -115,6 +158,7 @@ werden kann. Eine interne Staubkorrektur des Backends wird nicht als IR-Kanal ge
 | OpticFilm 8200i, neuere Geräte `07b3:1825` | Nicht verfügbar | Der GL128-Code von SANE hat noch keinen Infrarotdurchlauf | Nein |
 | OpticFilm 8100 V2, 8300i, 9000i | Nicht verfügbar | Kein SANE-Backend | Nein |
 | Epson V700/V750/V800/V850 mit dem `mac26`-Installer | Verfügbar, wenn `scanimage -A` den Infrarotmodus meldet | Separater `Infrared`-Durchlauf des gepatchten `epson2` | Ja |
+| Epson V500 Photo mit dem `mac26`-Installer oder unter Windows, mit installiertem Epson-Treiber | Verfügbar | Separater `Infrared`-Durchlauf über Epsons Interpreter mit 800, 1600 oder 3200 x 2400 dpi, auf die Größe des Farbscans umgerechnet | Ja |
 | Epson V700/V750/V800/V850 mit regulärem `epson2` | Nicht verfügbar | Reguläre Builds lassen `SANE_FRAME_IR` auskompiliert | Nein |
 | Nikon `coolscan3` mit `--infrared` | Über `scanimage` nicht verfügbar | `coolscan3` liefert einen `SANE_FRAME_RGBI`-Frame; `scanimage` 1.4 trennt ihn nicht in RGB- und IR-TIFF | Nein |
 | Reflecta/PIE nur mit `--clean-image` | Nicht als IR-Kanal verfügbar | Staubkorrektur erfolgt im Backend | Nein |

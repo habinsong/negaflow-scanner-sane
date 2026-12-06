@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "imaging/align.h"
+#include "imaging/infrared_regrid.h"
 #include "imaging/merge.h"
 #ifdef NEGAFLOW_HAVE_LIBTIFF
 #include "imaging/tiff_io.h"
@@ -993,6 +994,9 @@ int main() {
             const auto a =
                 negaflow::sane::capabilityRedumpArguments(OptionDump{dumpText}, dev);
             emit("redump[" + label + "]", a ? join(*a, " ") : std::string("<nil>"));
+            const auto b =
+                negaflow::sane::capabilityRedumpArguments(OptionDump{dumpText}, dev, false);
+            emit("redumpNoCC[" + label + "]", b ? join(*b, " ") : std::string("<nil>"));
         }
     }
 
@@ -1036,12 +1040,67 @@ int main() {
             {"rounded", "scanimage: rounded value of resolution from 2000 to 2400"},
             {"ROUNDED", "ROUNDED VALUE OF x"},
             {"other", "something else entirely"},
+            {"inactiveOption", "scanimage: attempted to set inactive option color-correction"},
         };
         for (const auto& [label, text] : samples) {
             emit("stale[" + label + "]",
                  negaflow::process::isStaleDeviceError(text) ? "true" : "false");
             emit("inexact[" + label + "]",
                  negaflow::process::containsInexactOptionWarning(text) ? "true" : "false");
+            emit("inactive[" + label + "]",
+                 negaflow::process::isInactiveOptionError(text) ? "true" : "false");
+        }
+    }
+
+    // =====================================================================
+    // imaging/infrared_regrid — V500 Photo 의 IR 재격자화. 순수 함수만 대조한다.
+    // 이미지 축소·재샘플링의 보간은 macOS 가 CoreGraphics 라 비트 단위 대조 대상이 아니다.
+    {
+        using namespace negaflow::imaging;
+        const auto dbits = [](double d) {
+            std::uint64_t bits = 0;
+            std::memcpy(&bits, &d, sizeof(bits));
+            char buf[24];
+            std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(bits));
+            return std::string(buf);
+        };
+        const std::vector<std::string> models{"GT-X770", "gt-x770", "Perfection V500 Photo",
+                                              "GT-X900", "GT-X980", "Perfection V850 Pro", ""};
+        for (std::size_t i = 0; i < models.size(); ++i) {
+            emit("regrid.needs[" + std::to_string(i) + "]",
+                 needsInfraredRegrid(models[i]) ? "true" : "false");
+        }
+        const std::vector<std::pair<int, std::vector<int>>> fallbacks{
+            {6400, {800, 1600, 3200}}, {1600, {800, 1600, 3200}}, {400, {800, 1600, 3200}},
+            {2400, {}}, {2000, {3200, 800, 1600}}};
+        for (std::size_t i = 0; i < fallbacks.size(); ++i) {
+            const auto r = infraredFallbackDPI(fallbacks[i].first, fallbacks[i].second);
+            emit("regrid.fallback[" + std::to_string(i) + "]", r ? std::to_string(*r) : std::string("<nil>"));
+        }
+        const std::vector<std::vector<std::vector<double>>> lines{
+            {{0, 100, 200, 300}, {5, 7, 9, 11}, {1, 2, 1, 3}},
+            {{10, 30, 55, 80}, {-3, 0.5, 1, 2.25}, {0.4, 1.2, 0.7, 2.0}},
+            {{40, 40, 40}, {1, 2, 3}, {1, 1, 1}}};
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const auto [a, b] = weightedLine(lines[i][0], lines[i][1], lines[i][2]);
+            emit("regrid.line[" + std::to_string(i) + "]", dbits(a) + "," + dbits(b));
+        }
+        std::vector<float> many(5000);
+        for (std::size_t i = 0; i < many.size(); ++i) {
+            many[i] = static_cast<float>((i * 7919) % 1000) / 37.0f - 13.0f;
+        }
+        emit("regrid.sigma[many]", dbits(robustSigma(many)));
+        const std::vector<float> few{1.0f, 2.0f, 3.0f};
+        emit("regrid.sigma[few]", dbits(robustSigma(few)));
+        std::vector<float> grid(7 * 5);
+        for (std::size_t i = 0; i < grid.size(); ++i) {
+            grid[i] = static_cast<float>((i * 31) % 17) * 0.75f;
+        }
+        for (const int radius : {1, 2, 7}) {
+            const auto m = boxMean(grid, 7, 5, radius);
+            std::string text;
+            for (const float v : m) text += fbits(v);
+            emit("regrid.box[" + std::to_string(radius) + "]", text);
         }
     }
 

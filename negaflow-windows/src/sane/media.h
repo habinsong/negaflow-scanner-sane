@@ -172,8 +172,15 @@ struct MediaSelection {
 ///
 /// epson2 색/감마 값은 **활성 여부와 무관하게** 읽는다 — 앞선 옵션 적용으로
 /// 활성화될 옵션을 같은 호출 뒤쪽에 배치하기 때문이다(의도된 비대칭).
+///
+/// `includeColorCorrection` 이 false 면 `--color-correction` 을 싣지 않는다. Epson
+/// Perfection V500 Photo 처럼 Color 모드에서도 그 옵션이 비활성인 기종은 값을 주면
+/// scanimage 가 거절한다(§isInactiveOptionError 뒤 한 번 재시도).
+/// 대응 원본: `SANEBackend.capabilityRedumpArguments(baseDump:devname:includeColorCorrection:)`
 [[nodiscard]] std::optional<std::vector<std::string>> capabilityRedumpArguments(
-    const OptionDump& baseDump, std::string_view devname);
+    const OptionDump& baseDump,
+    std::string_view devname,
+    bool includeColorCorrection = true);
 
 /// capability 재조회에 적용할 모드. Color 우선, 없으면 Gray.
 /// Lineart 는 쓰지 않으므로 그 상태의 옵션을 capability 로 보고하지 않는다.

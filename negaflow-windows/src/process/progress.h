@@ -41,6 +41,14 @@ inline constexpr size_t kProgressBufferTail = 160;
 /// 장치 주소가 낡아서 생긴 오류인가(재열거 후 재시도할 가치가 있는가).
 [[nodiscard]] bool isStaleDeviceError(std::string_view stderrText);
 
+/// 비활성 옵션에 값을 줬다는 오류인가(`attempted to set inactive option`).
+///
+/// Epson Perfection V500 Photo 는 Color 모드에서도 `--color-correction` 을 비활성으로
+/// 둔다. capability 재조회가 그 값을 실으면 scanimage 가 즉시 거절한다. 장치를 다시
+/// 열지 않아도 되는 즉시 실패이므로 그 옵션만 빼고 한 번 더 조회한다.
+/// 대응 원본: `SANEBackend.isInactiveOptionError`
+[[nodiscard]] bool isInactiveOptionError(std::string_view stderrText);
+
 /// **요청값이 조용히 스냅됐다는 경고.**
 ///
 /// 이 한 줄이 "요청한 해상도로 스캔했다"와 "비슷한 해상도로 스캔했다"를 가른다.

@@ -24,6 +24,7 @@
 | Plustek OpticFilm 9000i Ai、USB `07b3:182f` | なし | Unsupported | 使用可能な機器として扱わない |
 | Plustek OpticFilm 120、120 Pro、135、135i | なし | Unsupported | 使用可能な機器として扱わない |
 | Epson Perfection V700/V750（GT-X900）、V800/V850（GT-X980） | `epson2` | Good | 報告される場合は透過ソースと位置指定のフラットベッド領域を使用 |
+| Epson Perfection V500 Photo（GT-X770、USB `04b8:0130`） | `epson2`、パッチ済み SANE のみ | macOS は寄稿者が実機で確認: フラットベッド、透過、16ビット、赤外線。Windows は実機未確認 | Epson 純正ドライバーが必要（Mac は ICA、Windows は EPSON Scan）。下記参照 |
 | Nikon Coolscan LS-40 ED、LS-50 ED、LS-5000 ED（USB） | `coolscan3`、`coolscan2` | Complete（LS-40）、Minimal（LS-50）、Untested（LS-5000） | 下記の制約付きのフィルム専用スキャナー経路、実機未確認 |
 | Nikon Coolscan LS-4000 ED、LS-8000 ED（IEEE 1394 / FireWire） | SBP-2経由の`coolscan3`、`coolscan2` | LinuxでGood | macOS 26では使用不可、WindowsとmacOS 14/15は未確認（下記参照） |
 | Nikon Coolscan LS-30、LS-2000（SCSI） | `coolscan3` | Complete（LS-30）、Good（LS-2000） | SCSIホストアダプターが必要 |
@@ -67,6 +68,46 @@ ID は Mac では `system_profiler SPUSBDataType`、Windows ではデバイス�
   ID を共有するため、モデル番号が `pieusb.conf` にある機器だけが使えます。
 - `epson2` は Epson スキャナーを日本国内の型番で認識します。`scanimage -L` は Perfection V800/V850 を
   `GT-X980`、V700/V750 を `GT-X900` と表示します。同じスキャナーです。
+
+## Epson Perfection V500 Photo
+
+V500 Photo は USB 上で素の ESC/I を話さないため、標準の `epson2` では開けません。SANE が案内している
+方法は `epkowa` バックエンドと Epson の `iscan-plugin-gt-x770` ですが、これは i386・amd64 の Linux
+向けしかありません。パッチ済み SANE は代わりに、Epson 純正ドライバーにすでに入っているインタープリター
+を読み込みます。この機種への対応は Manuel de Prada さんが寄稿し、ご自身の V500 Photo を使って macOS で
+確認しました。
+
+- macOS では `mac26` 版が必要です。Windows では V500 用の Epson「EPSON Scan」ドライバーが必要です（Epson
+  サポートサイトの 3.7.7.0 を使って解析しました）。このドライバーが 64 ビットのインタープリター
+  `esxuin7c.dll` とファームウェア `esfw7c.bin` を `C:\Windows\System32` に入れ、パッチ済み `epson2`
+  がそこから両方を読み込みます。パスは `EPSON2_INTERPRETER` と `EPSON2_FIRMWARE` で変えられます。電源
+  投入後にスキャナーがファームウェアを読み込んでいなければ、バックエンドが Epson ドライバーと同じ手順で
+  送ります。プラグインのインストーラーは V500 のドライバーを差し替えず、Epson が入れたドライバー経由で
+  スキャナーに届きます。Windows の経路は Epson ドライバーの手順をそのままなぞっていますが、まだ実機では
+  確認できていません。
+- Mac では Epson のスキャナードライバー（Epson のサイトにある V500 用 ICA ドライバー。VueScan も求める
+  もの）をインストールしてください。パッチ済み `epson2` は `/Library/Image Capture/Devices/EPSON
+  Scanner.app` から `Interpreter 7C` を読み込みます。このファイルは Epson のもので、このリポジトリや
+  インストーラーには含まれません。パスは `EPSON2_INTERPRETER` で変えられます。
+- `scanimage -L` はこのスキャナーを `GT-X770` と表示します。パッチが USB ID をバックエンドの一覧に
+  加えるので、標準の `epson2.conf` で足ります。
+- 透過範囲は 68.58 x 236.98 mm です。範囲外の位置やサイズは `Invalid argument` で拒否されます。
+- スキャナーは 200、400、800、1600、6400 dpi と 8・16 ビットを報告します。`Negative Film` では
+  スキャナーがオレンジマスクを補正し、画像は反転しません。
+- 赤外線パスは 800、1600、3200 dpi で 8・16 ビットのグレー画像として読まれます。3200 dpi では副走査が
+  1 インチあたり 2400 ラインなので、画素は正方形になりません。モードが `Infrared` の間、`scanimage -A`
+  はこの 3 つの解像度だけを示します。カラースキャンが別の解像度（例: 6400 dpi）なら、プラグインは
+  それより低い最も近い解像度で赤外線を読み、カラースキャンの画素サイズにリサンプリングしてスキャン警告で
+  知らせます。
+- 赤外線パスはカラーパスと数画素ずれ、そのずれはスキャンごとに変わります。プラグインは赤外線パスの
+  たびにほこりからずれを測り（赤外線のほこりマップとカラー画像の暗い点をフレームに沿った 8 区間で照合し、
+  直線で当てはめる）、その分だけ赤外線を動かしてスキャン警告で知らせます。測れるだけのほこりがなければ
+  動かさず、そのことを知らせます。
+- リサンプリングと移動は両プラットフォームとも V500 Photo だけに適用します。プラグインはモデル名
+  `GT-X770` でこの機種を見分けます。V700/V750/V800/V850 の赤外線パスは、これまでどおりカラースキャンと
+  同じ解像度で一度読み、手を加えずに渡します。
+- スキャン前に VueScan、イメージキャプチャ、EPSON Scan を閉じてください。いずれもスキャナーを占有
+  します。スキャンを中断すると、電源を入れ直すまでスキャナーが応答しなくなることがあります。
 
 ## Nikon Coolscan
 
@@ -112,6 +153,7 @@ LS-4000 ED と LS-8000 ED には IEEE 1394（FireWire）ポートしかありま
 | OpticFilm 8200i 新型 `07b3:1825` | 使用不可 | SANEのGL128コードにまだ赤外線パスがない | なし |
 | OpticFilm 8100 V2、8300i、9000i | 使用不可 | SANEバックエンドがない | なし |
 | `mac26`版のEpson V700/V750/V800/V850 | `scanimage -A`が赤外線モードを報告すれば使用可 | パッチ済み`epson2`の`Infrared`モードで別パス | あり |
+| `mac26`版または Windows で Epson 純正ドライバーを入れた Epson V500 Photo | 使用可 | Epson のインタープリターを通した`Infrared`モードの別パス。800、1600、3200 x 2400 dpi で読み、カラースキャンの大きさにリサンプリング | あり |
 | 標準`epson2`のEpson V700/V750/V800/V850 | 使用不可 | 標準ビルドは`SANE_FRAME_IR`が外れたままコンパイルされる | なし |
 | `--infrared`を公開するNikon `coolscan3` | `scanimage`経路では使用不可 | `coolscan3`は1つの`SANE_FRAME_RGBI`を返すが、`scanimage` 1.4はRGBとIRのTIFFへ分離できない | なし |
 | `--clean-image`だけを公開するReflecta/PIE | IRチャンネルとしては使用不可 | ゴミ取りはバックエンド内で完結 | なし |

@@ -11,7 +11,8 @@ std::vector<std::string> makeScanimageArgs(std::string_view devname,
                                            const ScanOptions& options,
                                            const MediaSelection& media,
                                            AcquisitionPass pass,
-                                           std::optional<int> brightnessOverride) {
+                                           std::optional<int> brightnessOverride,
+                                           std::optional<int> resolutionOverride) {
     std::vector<std::string> args{"-d", std::string(devname), "-p"};
 
     std::optional<std::string> mode = media.mode;
@@ -124,9 +125,9 @@ std::vector<std::string> makeScanimageArgs(std::string_view devname,
         }
     }
 
-    if (media.resolvedDPI.has_value()) {
+    if (const std::optional<int> dpi = resolutionOverride ? resolutionOverride : media.resolvedDPI) {
         args.emplace_back("--resolution");
-        args.emplace_back(std::to_string(*media.resolvedDPI));
+        args.emplace_back(std::to_string(*dpi));
     }
     if (media.depthArgument.has_value()) {
         args.emplace_back("--depth");

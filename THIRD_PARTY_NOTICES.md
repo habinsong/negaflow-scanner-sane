@@ -63,7 +63,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The installer distribution does not contain or redistribute a `sane-backends` bottle or SANE runtime binary.
 The Coolscan installer's GPL source payload contains a Homebrew formula whose `__END__` section carries
 the complete patch set applied to the pinned upstream source: the `coolscan2`/`coolscan3` word-list
-allocation fixes, the `epson2` scan-height and infrared-frame fixes, and the `genesys` OpticFilm
+allocation fixes, the `epson2` scan-height and infrared-frame fixes, the `epson2` Perfection V500
+Photo interpreter loader, and the `genesys` OpticFilm
 host-side Gray fixes (`genesys.cpp` colour-filter gate, `tables_model.cpp` model flag,
 `gl846.cpp` host-side Gray output length), and the upstream `genesys` OpticFilm commits made
 after 1.4.0. Homebrew verifies the pinned source SHA-256, applies
@@ -80,7 +81,7 @@ obligations are different and stronger.
   <https://gitlab.com/sane-project/backends/-/archive/1.4.0/backends-1.4.0.tar.bz2>
 - Upstream SHA-256: `813ef8818a498cbb11615f657cd6dc66536ef34df4a557d9cd63086622f6123d`
 - License: GPL-2.0-or-later
-- Modifications: fifteen patches, all in [`sane-runtime/patches/`](negaflow-mac/sane-runtime/patches/),
+- Modifications: sixteen patches, all in [`sane-runtime/patches/`](negaflow-mac/sane-runtime/patches/),
   described in [`sane-runtime/SOURCES.md`](negaflow-mac/sane-runtime/SOURCES.md)
 - Build recipe: [`sane-runtime/PKGBUILD`](negaflow-mac/sane-runtime/PKGBUILD), based on the
   MSYS2 `mingw-w64-sane` package
@@ -91,8 +92,9 @@ obligations are different and stronger.
 <https://github.com/msys2/MINGW-packages/tree/master/mingw-w64-sane>
 
 `012-genesys-upstream-opticfilm.patch` and `014-coolscan-depth-list.patch` carry upstream
-sane-backends commits unchanged; each names the commits it contains. The other twelve are
-written for this project.
+sane-backends commits unchanged; each names the commits it contains. The other thirteen are
+written for this project. `016-epson2-v500-interpreter.patch` ports the macOS formula's
+Perfection V500 Photo patch, contributed by Manuel de Prada, to the Windows runtime.
 
 Windows releases carry the actual SANE upstream archive, the build recipe and
 all patches in `source/sane-runtime/`. `source/msys2/` contains the complete
@@ -115,6 +117,18 @@ with the installed static vcpkg packages and checks the source archive hashes.
 The runtime links libusb-1.0 (LGPL-2.1-or-later) dynamically, so the user can
 substitute their own build. See
 the GPL compliance notes kept with the project.
+
+### Epson's interpreter and firmware are not distributed
+
+The `epson2` change for the Epson Perfection V500 Photo (USB `04b8:0130`) drives that scanner
+through Epson's own interpreter library: `Interpreter 7C` from Epson's ICA driver on macOS,
+`esxuin7c.dll` with the firmware `esfw7c.bin` from Epson's EPSON Scan driver on Windows. These are
+Epson's proprietary files. They are not part of this repository, the plug-in, the installers, the
+macOS formula or the Windows corresponding-source archive, and nothing here redistributes them.
+The backend loads them at run time from the user's own Epson driver installation, and only when a
+V500 Photo is opened. Without them the backend reports the V500 as unsupported and every other
+scanner works as before. The `epson2` code that does this is GPL-2.0-or-later like the rest of the
+SANE patches and is distributed as source.
 
 ### The Windows installer carries NSIS
 

@@ -137,6 +137,7 @@ add_library(imaging_logic STATIC
     src/imaging/align.cpp
     src/imaging/merge.cpp
     src/imaging/tiff_contract.cpp
+    src/imaging/infrared_regrid.cpp
 )
 
 target_include_directories(process_logic PUBLIC src)

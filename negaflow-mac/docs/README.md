@@ -3,7 +3,7 @@
 <p align="center">The plugin that connects SANE film scanners to negaflow on macOS</p>
 
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/version-1.1.2-EF8B26" alt="version 1.1.2"></a>
+  <a href="#"><img src="https://img.shields.io/badge/version-1.1.3-EF8B26" alt="version 1.1.3"></a>
   <a href="#"><img src="https://img.shields.io/badge/macOS-14.0+-000000?logo=apple&logoColor=white" alt="macOS 14 or later"></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-6E7781" alt="GPL 2.0 or later"></a>
 </p>
@@ -45,10 +45,10 @@ Take a `mac26` one unless you cannot run macOS 26.
 
 | Download | SANE | Plugin |
 |---|---|---|
-| `negaflow-sane-1.1.2-mac26-arm64.dmg` | Patched, macOS 26 or later | `arm64` only |
-| `negaflow-sane-1.1.2-mac26-universal.dmg` | Patched, macOS 26 or later | `arm64` and `x86_64` |
-| `negaflow-sane-1.1.2-mac14-arm64.dmg` | For OpticFilm, macOS 14 or later | `arm64` only |
-| `negaflow-sane-1.1.2-mac14-universal.dmg` | For OpticFilm, macOS 14 or later | `arm64` and `x86_64` |
+| `negaflow-sane-1.1.3-mac26-arm64.dmg` | Patched, macOS 26 or later | `arm64` only |
+| `negaflow-sane-1.1.3-mac26-universal.dmg` | Patched, macOS 26 or later | `arm64` and `x86_64` |
+| `negaflow-sane-1.1.3-mac14-arm64.dmg` | For OpticFilm, macOS 14 or later | `arm64` only |
+| `negaflow-sane-1.1.3-mac14-universal.dmg` | For OpticFilm, macOS 14 or later | `arm64` and `x86_64` |
 
 In a `mac26` DMG run `Install negaflow Scanner.pkg`. In an `mac14` DMG run
 `Install negaflow Scanner for OpticFilm.pkg`.
@@ -130,6 +130,7 @@ You can also watch the plugin look for scanners itself.
 |---|---|
 | Plustek OpticFilm 8100 | Preview and full scan, several resolutions, color and gray |
 | Epson Perfection V700 | Preview and full scan, several resolutions, infrared channel |
+| Epson Perfection V500 Photo | Flatbed, transparency, 16-bit and infrared, checked by its contributor with Epson's ICA driver installed |
 
 A scanner missing from the list is not known to fail, it just has not been checked.
 

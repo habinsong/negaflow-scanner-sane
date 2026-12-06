@@ -1,0 +1,745 @@
+epson2: drive the Perfection V500 Photo through Epson's interpreter (Windows)
+
+The Windows counterpart of the macOS formula's V500 patch, contributed by
+Manuel de Prada.  The backend changes are the same: the USB ID 04b8:0130 joins
+the product list, the infrared mode is offered on GT-X770, the infrared pass
+uses option control 3 at 800, 1600 or 3200 x 2400 dpi, the transparency area
+is read in 1/3200 inch, and 12/14/16-bit depths are probed.  Every one of these
+paths is taken only while the interpreter is active, which happens only for
+04b8:0130.  For every other scanner the backend behaves exactly as before.
+
+What differs on Windows is the loader.  Epson's 64-bit driver for this
+scanner installs the interpreter as %SystemRoot%\System32\esxuin7c.dll and
+the firmware as esfw7c.bin.  The library exports INTInit, INTRead, INTWrite
+and INTClose; INTInit takes the read and the write callback, each of which
+receives a buffer and its length.  It does not upload the firmware, so the
+backend does what Epson's driver does before starting it: ask the scanner with
+ESC 0x03 whether it runs its firmware (bit 0x10) and, if not, send ESC 0x06,
+the image length, the image with its 8-bit sum in the last byte, ESC 0x16 and
+0x80, reading an ACK after each step.
+
+Neither Epson file is copied or distributed.  Both are read at run time from
+the user's own Epson driver installation, or from the paths in
+EPSON2_INTERPRETER and EPSON2_FIRMWARE.  The scan-height change the macOS
+formula makes to e2_init_parameters is not part of the Windows runtime, so
+that line keeps upstream's cast here.
+
+diff --git a/backend/epson2-io.c b/backend/epson2-io.c
+index 293a825..5d7ccfa 100644
+--- a/backend/epson2-io.c
++++ b/backend/epson2-io.c
+@@ -20,6 +20,8 @@
+ #include "sane/config.h"
+ 
+ #include <ctype.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #include "epson2.h"
+ #include "epson2-io.h"
+@@ -35,6 +37,14 @@
+ 
+ #include "byteorder.h"
+ 
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <stdio.h>
++#include <wchar.h>
++#endif
++
+ /* flaming hack to get USB scanners
+  * working without timeouts under linux
+  * (cribbed from fujitsu.c)
+@@ -42,6 +52,392 @@
+ unsigned int r_cmd_count = 0;
+ unsigned int w_cmd_count = 0;
+ 
++/*
++ * Epson interpreter (Windows only)
++ *
++ * The Perfection V500 Photo (GT-X770, USB 04b8:0130) does not speak ESC/I on
++ * the USB bus.  Epson's driver reaches it through a closed-source interpreter
++ * that emulates an ESC/I scanner and drives the scanner's own protocol.  The
++ * interpreter does not open the device itself.  The host hands it two
++ * callbacks that perform one bulk transfer each, and then exchanges ESC/I
++ * bytes with INTWrite and INTRead.
++ *
++ * On 64-bit Windows, Epson's driver for this scanner installs the interpreter
++ * as %SystemRoot%\System32\esxuin7c.dll, together with the scanner firmware
++ * esfw7c.bin.  The library exports INTInit, INTRead, INTWrite and INTClose.
++ * INTInit takes the read and the write callback; each callback receives the
++ * buffer and its length and returns nonzero on success.
++ *
++ * The interpreter does not load the firmware.  Epson's driver asks the
++ * scanner with ESC 0x03 whether it runs the firmware (bit 0x10 of the first
++ * status byte) and, if it does not, uploads esfw7c.bin before it starts the
++ * interpreter.  e2i_load_firmware does the same.
++ *
++ * Both files are loaded from the user's own Epson driver installation, or
++ * from the paths in EPSON2_INTERPRETER and EPSON2_FIRMWARE.  Neither is
++ * distributed with SANE.  Only one device is supported at a time.
++ */
++
++#ifdef _WIN32
++
++#define E2I_LIBRARY_NAME L"esxuin7c.dll"
++#define E2I_FIRMWARE_NAME L"esfw7c.bin"
++
++/* Slack for INTRead, which can write up to a word past the requested size. */
++#define E2I_READ_SLACK 64
++
++/* esfw7c.bin: a 256-byte header, then the image.  The last byte of the image
++ * carries the 8-bit sum of the bytes before it. */
++#define E2I_FIRMWARE_HEADER 0x100
++#define E2I_FIRMWARE_MAX 0x10001
++#define E2I_FIRMWARE_CHUNK 0xfff0
++#define E2I_ACK 0x06
++
++static struct {
++	HMODULE lib;
++	unsigned char (*init) (void *read_cb, void *write_cb);
++	unsigned char (*close) (void);
++	unsigned char (*read) (void *buf, unsigned int size);
++	unsigned char (*write) (void *buf, unsigned int size);
++	SANE_Int dn;		/* sanei_usb handle used by the callbacks */
++	SANE_Bool active;
++	unsigned char *scratch;	/* padded buffer for INTRead */
++	size_t scratch_size;
++} e2i;
++
++/*
++ * USB callbacks for the interpreter: int cb(buf, size).  Epson's own driver
++ * reports success when the transfer itself succeeds, so these do the same.
++ */
++static int
++e2i_usb_read(void *buf, unsigned int size)
++{
++	size_t n = size;
++
++	return sanei_usb_read_bulk(e2i.dn, buf, &n) == SANE_STATUS_GOOD;
++}
++
++static int
++e2i_usb_write(void *buf, unsigned int size)
++{
++	size_t n = size;
++
++	return sanei_usb_write_bulk(e2i.dn, buf, &n) == SANE_STATUS_GOOD;
++}
++
++static SANE_Status
++e2i_bulk_write(SANE_Int dn, const void *buf, size_t size)
++{
++	size_t n = size;
++	SANE_Status status;
++
++	status = sanei_usb_write_bulk(dn, (const SANE_Byte *) buf, &n);
++	if (status == SANE_STATUS_GOOD && n != size)
++		status = SANE_STATUS_IO_ERROR;
++	return status;
++}
++
++static SANE_Status
++e2i_expect_ack(SANE_Int dn)
++{
++	unsigned char reply = 0;
++	size_t n = 1;
++	SANE_Status status;
++
++	status = sanei_usb_read_bulk(dn, &reply, &n);
++	if (status != SANE_STATUS_GOOD)
++		return status;
++	if (n != 1 || reply != E2I_ACK) {
++		DBG(1, "%s: unexpected firmware reply 0x%02x\n", __func__, reply);
++		return SANE_STATUS_IO_ERROR;
++	}
++	return SANE_STATUS_GOOD;
++}
++
++/* The directory Epson's driver installs into: %SystemRoot%\System32. */
++static SANE_Bool
++e2i_system_path(const wchar_t *name, wchar_t *path, size_t size)
++{
++	UINT len = GetSystemDirectoryW(path, (UINT) size);
++
++	if (len == 0 || len + 1 + wcslen(name) + 1 > size)
++		return SANE_FALSE;
++	path[len] = L'\\';
++	wcscpy(path + len + 1, name);
++	return SANE_TRUE;
++}
++
++static FILE *
++e2i_open_firmware(void)
++{
++	const char *override = getenv("EPSON2_FIRMWARE");
++	wchar_t path[MAX_PATH];
++
++	if (override != NULL && *override != '\0')
++		return fopen(override, "rb");
++	if (!e2i_system_path(E2I_FIRMWARE_NAME, path, MAX_PATH))
++		return NULL;
++	return _wfopen(path, L"rb");
++}
++
++static SANE_Status
++e2i_load_firmware(SANE_Int dn)
++{
++	unsigned char cmd[4] = { ESC, 0x03, 0, 0 };
++	unsigned char state[2] = { 0, 0 };
++	unsigned char *image = NULL;
++	size_t n = sizeof(state), len, i, sent;
++	unsigned char sum = 0;
++	SANE_Status status;
++	FILE *fw;
++	long size;
++
++	status = e2i_bulk_write(dn, cmd, 2);
++	if (status == SANE_STATUS_GOOD)
++		status = sanei_usb_read_bulk(dn, state, &n);
++	if (status != SANE_STATUS_GOOD || n == 0) {
++		DBG(1, "%s: cannot read the scanner state\n", __func__);
++		return status != SANE_STATUS_GOOD ? status : SANE_STATUS_IO_ERROR;
++	}
++	if (state[0] & 0x10) {
++		DBG(1, "%s: the scanner already runs its firmware\n", __func__);
++		return SANE_STATUS_GOOD;
++	}
++
++	fw = e2i_open_firmware();
++	if (fw == NULL) {
++		DBG(1, "%s: cannot open %ls\n", __func__, E2I_FIRMWARE_NAME);
++		DBG(1, "%s: install Epson's driver for this scanner\n", __func__);
++		return SANE_STATUS_UNSUPPORTED;
++	}
++	if (fseek(fw, 0, SEEK_END) != 0 || (size = ftell(fw)) <= E2I_FIRMWARE_HEADER ||
++	    fseek(fw, E2I_FIRMWARE_HEADER, SEEK_SET) != 0) {
++		DBG(1, "%s: %ls is not a firmware image\n", __func__, E2I_FIRMWARE_NAME);
++		fclose(fw);
++		return SANE_STATUS_INVAL;
++	}
++	len = (size_t) size - E2I_FIRMWARE_HEADER;
++	if (len > E2I_FIRMWARE_MAX)
++		len = E2I_FIRMWARE_MAX;
++	image = malloc(len);
++	if (image == NULL) {
++		fclose(fw);
++		return SANE_STATUS_NO_MEM;
++	}
++	if (fread(image, 1, len, fw) != len) {
++		fclose(fw);
++		free(image);
++		return SANE_STATUS_IO_ERROR;
++	}
++	fclose(fw);
++
++	for (i = 0; i + 1 < len; i++)
++		sum += image[i];
++	image[len - 1] = sum;
++
++	DBG(1, "%s: uploading %lu bytes of firmware\n", __func__, (u_long) len);
++
++	cmd[1] = 0x06;
++	status = e2i_bulk_write(dn, cmd, 2);
++	if (status == SANE_STATUS_GOOD)
++		status = e2i_expect_ack(dn);
++	if (status == SANE_STATUS_GOOD) {
++		cmd[0] = len & 0xff;
++		cmd[1] = (len >> 8) & 0xff;
++		cmd[2] = (len >> 16) & 0xff;
++		cmd[3] = (len >> 24) & 0xff;
++		status = e2i_bulk_write(dn, cmd, 4);
++	}
++	for (sent = 0; status == SANE_STATUS_GOOD && sent + 1 < len; ) {
++		size_t chunk = len - 1 - sent;
++
++		if (chunk > E2I_FIRMWARE_CHUNK)
++			chunk = E2I_FIRMWARE_CHUNK;
++		status = e2i_bulk_write(dn, image + sent, chunk);
++		sent += chunk;
++	}
++	if (status == SANE_STATUS_GOOD)
++		status = e2i_bulk_write(dn, image + len - 1, 1);
++	free(image);
++	if (status == SANE_STATUS_GOOD)
++		status = e2i_expect_ack(dn);
++
++	if (status == SANE_STATUS_GOOD) {
++		cmd[0] = ESC;
++		cmd[1] = 0x16;
++		status = e2i_bulk_write(dn, cmd, 2);
++	}
++	if (status == SANE_STATUS_GOOD)
++		status = e2i_expect_ack(dn);
++	if (status == SANE_STATUS_GOOD) {
++		cmd[0] = 0x80;
++		status = e2i_bulk_write(dn, cmd, 1);
++	}
++	if (status == SANE_STATUS_GOOD)
++		status = e2i_expect_ack(dn);
++
++	if (status != SANE_STATUS_GOOD)
++		DBG(1, "%s: firmware upload failed: %s\n", __func__,
++		    sane_strstatus(status));
++	return status;
++}
++
++SANE_Bool
++e2_interpreter_wanted(SANE_Int dn)
++{
++	SANE_Word vendor = 0, product = 0;
++
++	if (sanei_usb_get_vendor_product(dn, &vendor, &product) !=
++	    SANE_STATUS_GOOD)
++		return SANE_FALSE;
++
++	return vendor == SANE_EPSON_VENDOR_ID && product == 0x0130;
++}
++
++SANE_Bool
++e2_interpreter_active(void)
++{
++	return e2i.active;
++}
++
++static void
++e2i_unload(void)
++{
++	if (e2i.lib != NULL)
++		FreeLibrary(e2i.lib);
++	free(e2i.scratch);
++	memset(&e2i, 0, sizeof(e2i));
++}
++
++SANE_Status
++e2_interpreter_open(SANE_Int dn)
++{
++	const char *override = getenv("EPSON2_INTERPRETER");
++	wchar_t path[MAX_PATH];
++	SANE_Status status;
++
++	if (override != NULL && *override != '\0')
++		e2i.lib = LoadLibraryA(override);
++	else if (e2i_system_path(E2I_LIBRARY_NAME, path, MAX_PATH))
++		e2i.lib = LoadLibraryW(path);
++
++	if (e2i.lib == NULL) {
++		DBG(1, "%s: cannot load %ls (error %lu)\n", __func__,
++		    E2I_LIBRARY_NAME, (u_long) GetLastError());
++		DBG(1, "%s: install Epson's driver for this scanner\n",
++		    __func__);
++		e2i_unload();
++		return SANE_STATUS_UNSUPPORTED;
++	}
++
++	e2i.init = (unsigned char (*)(void *, void *))
++		(void (*)(void)) GetProcAddress(e2i.lib, "INTInit");
++	e2i.close = (unsigned char (*)(void))
++		(void (*)(void)) GetProcAddress(e2i.lib, "INTClose");
++	e2i.read = (unsigned char (*)(void *, unsigned int))
++		(void (*)(void)) GetProcAddress(e2i.lib, "INTRead");
++	e2i.write = (unsigned char (*)(void *, unsigned int))
++		(void (*)(void)) GetProcAddress(e2i.lib, "INTWrite");
++
++	if (!e2i.init || !e2i.close || !e2i.read || !e2i.write) {
++		DBG(1, "%s: %ls does not export the interpreter interface\n",
++		    __func__, E2I_LIBRARY_NAME);
++		e2i_unload();
++		return SANE_STATUS_UNSUPPORTED;
++	}
++
++	status = e2i_load_firmware(dn);
++	if (status != SANE_STATUS_GOOD) {
++		e2i_unload();
++		return status;
++	}
++
++	e2i.dn = dn;
++	if (!e2i.init((void *) e2i_usb_read, (void *) e2i_usb_write)) {
++		DBG(1, "%s: the interpreter failed to initialize\n", __func__);
++		e2i_unload();
++		return SANE_STATUS_IO_ERROR;
++	}
++
++	e2i.active = SANE_TRUE;
++	DBG(1, "%s: using %ls\n", __func__, E2I_LIBRARY_NAME);
++
++	return SANE_STATUS_GOOD;
++}
++
++void
++e2_interpreter_close(void)
++{
++	if (!e2i.active)
++		return;
++
++	e2i.close();
++	e2i_unload();
++}
++
++static SANE_Status
++e2i_send(void *buf, size_t buf_size)
++{
++	if (!e2i.write(buf, buf_size))
++		return SANE_STATUS_IO_ERROR;
++
++	return SANE_STATUS_GOOD;
++}
++
++/* Returns the number of bytes copied to buf, 0 on failure. */
++static ssize_t
++e2i_recv(void *buf, ssize_t buf_size)
++{
++	size_t need = (size_t) buf_size + E2I_READ_SLACK;
++
++	if (e2i.scratch_size < need) {
++		unsigned char *p = realloc(e2i.scratch, need);
++
++		if (p == NULL)
++			return 0;
++		e2i.scratch = p;
++		e2i.scratch_size = need;
++	}
++
++	memset(e2i.scratch, 0, need);
++	if (!e2i.read(e2i.scratch, buf_size))
++		return 0;
++
++	memcpy(buf, e2i.scratch, buf_size);
++
++	return buf_size;
++}
++
++#else /* !_WIN32 */
++
++SANE_Bool
++e2_interpreter_wanted(SANE_Int dn)
++{
++	(void) dn;
++	return SANE_FALSE;
++}
++
++SANE_Bool
++e2_interpreter_active(void)
++{
++	return SANE_FALSE;
++}
++
++SANE_Status
++e2_interpreter_open(SANE_Int dn)
++{
++	(void) dn;
++	return SANE_STATUS_UNSUPPORTED;
++}
++
++void
++e2_interpreter_close(void)
++{
++}
++
++#endif /* _WIN32 */
++
++
+ int
+ e2_send(Epson_Scanner * s, void *buf, size_t buf_size, size_t reply_len,
+ 	    SANE_Status * status)
+@@ -94,6 +490,13 @@ e2_send(Epson_Scanner * s, void *buf, size_t buf_size, size_t reply_len,
+ 
+ 		return n;
+ 
++#ifdef _WIN32
++	} else if (s->hw->connection == SANE_EPSON_USB && e2i.active) {
++		*status = e2i_send(buf, buf_size);
++		w_cmd_count++;
++
++		return *status == SANE_STATUS_GOOD ? buf_size : 0;
++#endif
+ 	} else if (s->hw->connection == SANE_EPSON_USB) {
+ 		size_t n;
+ 		n = buf_size;
+@@ -132,6 +535,11 @@ e2_recv(Epson_Scanner *s, void *buf, ssize_t buf_size,
+ 			else
+ 				*status = SANE_STATUS_INVAL;
+ 		}
++#ifdef _WIN32
++	} else if (s->hw->connection == SANE_EPSON_USB && e2i.active) {
++		if (n)
++			n = e2i_recv(buf, buf_size);
++#endif
+ 	} else if (s->hw->connection == SANE_EPSON_USB) {
+ 		/* !!! only report an error if we don't read anything */
+ 		if (n) {
+diff --git a/backend/epson2-io.h b/backend/epson2-io.h
+index 9d29cdb..09bf870 100644
+--- a/backend/epson2-io.h
++++ b/backend/epson2-io.h
+@@ -23,6 +23,12 @@ extern unsigned int w_cmd_count;
+ 
+ 
+ SANE_Status e2_cmd_simple(Epson_Scanner * s, void *buf, size_t buf_size);
++/* Epson interpreter (Windows only), see epson2-io.c. */
++SANE_Bool e2_interpreter_wanted(SANE_Int dn);
++SANE_Bool e2_interpreter_active(void);
++SANE_Status e2_interpreter_open(SANE_Int dn);
++void e2_interpreter_close(void);
++
+ int e2_send(Epson_Scanner * s, void *buf, size_t buf_size,
+ 		size_t reply_len, SANE_Status * status);
+ ssize_t e2_recv(Epson_Scanner * s, void *buf, ssize_t buf_size,
+diff --git a/backend/epson2-ops.c b/backend/epson2-ops.c
+index 61930f6..fb447d4 100644
+--- a/backend/epson2-ops.c
++++ b/backend/epson2-ops.c
+@@ -668,9 +668,15 @@ e2_discover_capabilities(Epson_Scanner *s)
+ 				dev->y_range = &dev->tpu_y_range;
+ 			}
+ 
++			/*
++			 * The interpreter of the V500 Photo reports the TPU
++			 * area in units of 1/3200 inch (68.58 x 236.98 mm),
++			 * not in units of the maximum resolution.
++			 */
+ 			e2_set_tpu_area(s,
+ 					(es[8] << 8 | es[7]),
+ 					(es[10] << 8 | es[9]),
++					e2_interpreter_active() ? 3200 :
+ 					dev->dpi_range.max);
+ 
+ 			*source_list_add++ = TPU_STR;
+@@ -799,17 +805,20 @@ e2_discover_capabilities(Epson_Scanner *s)
+ 	/* add default depth */
+ 	e2_add_depth(dev, 8);
+ 
+-	if (dev->maxDepth >= 12 || dev->maxDepth == 0) {
++	if (dev->maxDepth >= 12 || dev->maxDepth == 0 ||
++	    e2_interpreter_active()) {
+ 		if (esci_set_data_format(s, 12) == SANE_STATUS_GOOD)
+ 			e2_add_depth(dev, 12);
+ 	}
+ 
+-	if (dev->maxDepth >= 14 || dev->maxDepth == 0) {
++	if (dev->maxDepth >= 14 || dev->maxDepth == 0 ||
++	    e2_interpreter_active()) {
+ 		if (esci_set_data_format(s, 14) == SANE_STATUS_GOOD)
+ 			e2_add_depth(dev, 14);
+ 	}
+ 
+-	if (dev->maxDepth >= 16 || dev->maxDepth == 0) {
++	if (dev->maxDepth >= 16 || dev->maxDepth == 0 ||
++	    e2_interpreter_active()) {
+ 		if (esci_set_data_format(s, 16) == SANE_STATUS_GOOD)
+ 			e2_add_depth(dev, 16);
+ 	}
+@@ -865,6 +874,21 @@ e2_discover_capabilities(Epson_Scanner *s)
+ }
+ 
+ 
++/*
++ * Resolution in the sub scan (line) direction. The interpreter of the V500
++ * Photo scans infrared at 3200 x 2400 dpi, so the lines of an infrared scan
++ * at 3200 dpi are three quarters as dense as its pixels.
++ */
++static int
++e2_sub_resolution(Epson_Scanner *s)
++{
++	if (e2_interpreter_active() && s->val[OPT_MODE].w == MODE_INFRARED &&
++	    s->val[OPT_RESOLUTION].w == 3200)
++		return 2400;
++
++	return s->val[OPT_RESOLUTION].w;
++}
++
+ SANE_Status
+ e2_set_extended_scanning_parameters(Epson_Scanner * s)
+ {
+@@ -880,7 +904,7 @@ e2_set_extended_scanning_parameters(Epson_Scanner * s)
+ 
+ 	/* ESC R, resolution */
+ 	htole32a(&buf[0], s->val[OPT_RESOLUTION].w);
+-	htole32a(&buf[4], s->val[OPT_RESOLUTION].w);
++	htole32a(&buf[4], e2_sub_resolution(s));
+ 
+ 	/* ESC A, scanning area */
+ 	htole32a(&buf[8], s->left);
+@@ -1008,6 +1032,23 @@ e2_set_extended_scanning_parameters(Epson_Scanner * s)
+ 	/* ESC t, threshold */
+ 	buf[33] = s->val[OPT_THRESHOLD].w;
+ 
++	/*
++	 * The interpreter of the V500 Photo scans infrared with option control
++	 * 3 at 800, 1600 or 3200 (x 2400) dpi, gray, with gamma 3 and no color
++	 * correction.
++	 */
++	if (s->val[OPT_MODE].w == MODE_INFRARED && e2_interpreter_active()) {
++		if (s->val[OPT_RESOLUTION].w != 800 &&
++		    s->val[OPT_RESOLUTION].w != 1600 &&
++		    s->val[OPT_RESOLUTION].w != 3200) {
++			DBG(1, "%s: infrared needs 800, 1600 or 3200 dpi\n",
++			    __func__);
++			return SANE_STATUS_INVAL;
++		}
++		buf[29] = 3;
++		buf[31] = 0;
++	}
++
+ 	return esci_set_scanning_parameter(s, buf);
+ }
+ 
+@@ -1288,7 +1329,7 @@ e2_setup_block_mode(Epson_Scanner * s)
+ SANE_Status
+ e2_init_parameters(Epson_Scanner * s)
+ {
+-	int dpi, bytes_per_pixel;
++	int dpi, ydpi, bytes_per_pixel;
+ 	struct mode_param *mparam;
+ 
+ 	DBG(5, "%s\n", __func__);
+@@ -1296,6 +1337,7 @@ e2_init_parameters(Epson_Scanner * s)
+ 	memset(&s->params, 0, sizeof(SANE_Parameters));
+ 
+ 	dpi = s->val[OPT_RESOLUTION].w;
++	ydpi = e2_sub_resolution(s);
+ 
+ 	mparam = &mode_params[s->val[OPT_MODE].w];
+ 
+@@ -1307,14 +1349,14 @@ e2_init_parameters(Epson_Scanner * s)
+ 		s->val[OPT_RESOLUTION].w) + 0.5;
+ 
+ 	s->top = ((SANE_UNFIX(s->val[OPT_TL_Y].w) / MM_PER_INCH) *
+-		s->val[OPT_RESOLUTION].w) + 0.5;
++		ydpi) + 0.5;
+ 
+ 	s->params.pixels_per_line =
+ 		((SANE_UNFIX(s->val[OPT_BR_X].w -
+ 			   s->val[OPT_TL_X].w) / MM_PER_INCH) * dpi) + 0.5;
+ 	s->params.lines =
+ 		((SANE_UNFIX(s->val[OPT_BR_Y].w -
+-			   s->val[OPT_TL_Y].w) / MM_PER_INCH) * dpi) + 0.5;
++			   s->val[OPT_TL_Y].w) / MM_PER_INCH) * ydpi) + 0.5;
+ 
+ 
+ 	DBG(1, "%s: resolution = %d, preview = %d\n",
+@@ -1417,11 +1459,11 @@ e2_init_parameters(Epson_Scanner * s)
+ 	 * XXX: precalculate the maximum scanning area elsewhere (use dev max_y)
+ 	 */
+ 
+-	if (SANE_UNFIX(s->val[OPT_BR_Y].w) / MM_PER_INCH * dpi <
++	if (SANE_UNFIX(s->val[OPT_BR_Y].w) / MM_PER_INCH * ydpi <
+ 	    (s->params.lines + s->top)) {
+ 		s->params.lines =
+ 			((int) SANE_UNFIX(s->val[OPT_BR_Y].w) / MM_PER_INCH *
+-			 dpi + 0.5) - s->top;
++			 ydpi + 0.5) - s->top;
+ 	}
+ 
+ 	s->block = SANE_FALSE;
+diff --git a/backend/epson2.c b/backend/epson2.c
+index cfc2aca..ff2607e 100644
+--- a/backend/epson2.c
++++ b/backend/epson2.c
+@@ -367,6 +367,7 @@ close_scanner(Epson_Scanner *s)
+ 	} else if (s->hw->connection == SANE_EPSON_PIO) {
+ 		sanei_pio_close(s->fd);
+ 	} else if (s->hw->connection == SANE_EPSON_USB) {
++		e2_interpreter_close();
+ 		sanei_usb_close(s->fd);
+ 	}
+ 
+@@ -494,9 +495,20 @@ open_scanner(Epson_Scanner *s)
+ 		/* device name has the form pio:0xnnn */
+ 		status = sanei_pio_open(&s->hw->sane.name[4], &s->fd);
+ 
+-	else if (s->hw->connection == SANE_EPSON_USB)
++	else if (s->hw->connection == SANE_EPSON_USB) {
+ 		status = sanei_usb_open(s->hw->sane.name, &s->fd);
+ 
++		/* scanners that need the Epson interpreter (V500 Photo) */
++		if (status == SANE_STATUS_GOOD && e2_interpreter_wanted(s->fd)) {
++			status = e2_interpreter_open(s->fd);
++			if (status != SANE_STATUS_GOOD)
++				sanei_usb_close(s->fd);
++			else
++				/* the interpreter returns infrared as gray */
++				mode_params[MODE_INFRARED].depth = 8;
++		}
++	}
++
+ 	if (status == SANE_STATUS_ACCESS_DENIED) {
+ 		DBG(1, "please check that you have permissions on the device.\n");
+ 		DBG(1, "if this is a multi-function device with a printer,\n");
+@@ -980,7 +992,8 @@ init_options(Epson_Scanner *s)
+ 	s->val[OPT_MODE].w = 0;	/* Lineart */
+ 
+ 	/* disable infrared on unsupported scanners */
+-	if (!e2_model(s, "GT-X800") && !e2_model(s, "GT-X700") && !e2_model(s, "GT-X900") && !e2_model(s, "GT-X980"))
++	if (!e2_model(s, "GT-X800") && !e2_model(s, "GT-X700") && !e2_model(s, "GT-X900") && !e2_model(s, "GT-X980") &&
++	    !e2_model(s, "GT-X770"))
+ 		mode_list[MODE_INFRARED] = NULL;
+ 
+ 	/* bit depth */
+@@ -1679,6 +1692,32 @@ getvalue(SANE_Handle handle, SANE_Int option, void *value)
+ 	return SANE_STATUS_GOOD;
+ }
+ 
++/*
++ * The interpreter of the V500 Photo scans infrared at 800, 1600 and 3200 dpi
++ * (3200 x 2400) only. Offer just those resolutions while the infrared mode is
++ * selected.
++ */
++static void
++limit_infrared_resolution(Epson_Scanner *s, SANE_Bool infrared)
++{
++	static SANE_Word infrared_resolution_list[] = { 3, 800, 1600, 3200 };
++
++	if (!e2_interpreter_active())
++		return;
++
++	if (infrared) {
++		s->opt[OPT_RESOLUTION].constraint.word_list =
++			infrared_resolution_list;
++		if (s->val[OPT_RESOLUTION].w != 800 &&
++		    s->val[OPT_RESOLUTION].w != 1600 &&
++		    s->val[OPT_RESOLUTION].w != 3200)
++			s->val[OPT_RESOLUTION].w = 800;
++	} else {
++		s->opt[OPT_RESOLUTION].constraint.word_list =
++			s->hw->resolution_list;
++	}
++}
++
+ /*
+  * This routine handles common options between OPT_MODE and
+  * OPT_HALFTONE.  These options are TET (a HALFTONE mode), AAS
+@@ -1949,6 +1988,7 @@ setvalue(SANE_Handle handle, SANE_Int option, void *value, SANE_Int *info)
+ 		}
+ 
+ 		handle_depth_halftone(s, &reload);
++		limit_infrared_resolution(s, optindex == MODE_INFRARED);
+ 		reload = SANE_TRUE;
+ 
+ 		break;
+@@ -2112,8 +2152,8 @@ sane_start(SANE_Handle handle)
+ 
+ 	print_params(s->params);
+ 
+-	/* enable infrared */
+-	if (s->val[OPT_MODE].w == MODE_INFRARED)
++	/* enable infrared, the interpreter needs no unlock sequence */
++	if (s->val[OPT_MODE].w == MODE_INFRARED && !e2_interpreter_active())
+ 		esci_enable_infrared(handle);
+ 
+ 	/* ESC , bay */
+diff --git a/backend/epson2_usb.c b/backend/epson2_usb.c
+index f94d49d..f38d865 100644
+--- a/backend/epson2_usb.c
++++ b/backend/epson2_usb.c
+@@ -27,6 +27,7 @@ SANE_Word sanei_epson_usb_product_ids[] = {
+   0x012a, /* GT-X800, Perfection 4990 PHOTO */
+   0x012b, /* ES-H300, GT-2500 */
+   0x012c, /* GT-X900, Perfection V700 Photo, Perfection V750 Photo */
++  0x0130, /* GT-X770, Perfection V500 Photo (needs the Epson interpreter) */
+   0x0135, /* GT-X970 */
+   0x0138, /* ES-H7200, GT-20000 */
+   0x014b, /* ES-G11000, Expression 11000XL */

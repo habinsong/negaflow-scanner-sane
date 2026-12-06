@@ -56,6 +56,8 @@ Windows stecken die SANE-Programme bereits im Installationsprogramm.
 | macOS | [Unter macOS installieren](negaflow-mac/docs/README_de.md) |
 | Windows | [Unter Windows installieren](negaflow-windows/docs/README_de.md) |
 
+Das macOS-Installationsprogramm blockiert die Installation nicht anhand vermuteter SDK-Pfade. Homebrew meldet Fehler der benötigten Entwicklungswerkzeuge. Unter Windows dient die Gerätesuche nach der Installation der Diagnose. Ein fehlendes Gerät oder eine fehlgeschlagene optionale Treibereinrichtung macht eine abgeschlossene Plug-in-Installation nicht zum Fehlschlag.
+
 ## Scanner
 
 Die meisten Filmscanner, die SANE unterstützt, funktionieren. Die Tücke liegt darin, dass zwei Geräte

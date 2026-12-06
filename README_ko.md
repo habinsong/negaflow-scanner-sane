@@ -48,6 +48,8 @@
 파일을 받아 실행하고, negaflow를 다시 켜서 플러그인을 승인하면 됩니다. macOS에서는 설치 파일이
 Homebrew로 SANE까지 준비해 주고, Windows에서는 SANE 실행 파일이 설치 파일 안에 들어 있습니다.
 
+macOS 설치 파일은 SDK 경로를 추정해 설치를 차단하지 않습니다. 필요한 개발 도구의 오류는 Homebrew 실행 결과로 확인합니다. Windows의 설치 후 장치 검색은 진단용입니다. 장치가 없거나 선택한 드라이버 설정이 실패해도 완료한 플러그인 설치를 실패로 바꾸지 않습니다.
+
 | 플랫폼 | 문서 |
 |---|---|
 | macOS | [macOS에 설치하기](negaflow-mac/docs/README_ko.md) |

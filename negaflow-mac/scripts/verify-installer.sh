@@ -73,9 +73,6 @@ if [[ -z "$homebrew_line" || -z "$setup_line" || "$homebrew_line" -ge "$setup_li
   exit 1
 fi
 grep -Fq 'homebrew_required()' "$DISTRIBUTION"
-grep -Fq 'installation_check()' "$DISTRIBUTION"
-grep -Fq 'command_line_tools_ready()' "$DISTRIBUTION"
-grep -Fq '/Library/Developer/CommandLineTools/SDKs/' "$DISTRIBUTION"
 grep -Fq "min=\"$EXPECTED_MIN_OS\"" "$DISTRIBUTION"
 bash "$SCRIPT_DIR/verify-distribution-script.sh" "$DISTRIBUTION"
 

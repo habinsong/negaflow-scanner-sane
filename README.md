@@ -51,6 +51,8 @@ Download the installer for your system from
 and approve the plugin. On macOS the installer sets up SANE through Homebrew as well. On Windows the
 SANE binaries are already inside the installer.
 
+The macOS installer does not block installation based on assumed SDK paths. Homebrew reports toolchain errors when needed. Windows post-install device detection is diagnostic; a missing device or an optional driver setup failure does not change a completed plug-in installation into a failure.
+
 | Platform | Page |
 |---|---|
 | macOS | [Install on macOS](negaflow-mac/docs/README.md) |

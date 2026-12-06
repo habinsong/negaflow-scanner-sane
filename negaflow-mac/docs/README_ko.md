@@ -3,7 +3,7 @@
 <p align="center">SANE 필름 스캐너를 macOS의 negaflow에 연결하는 플러그인</p>
 
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/version-1.1.2-EF8B26" alt="버전 1.1.2"></a>
+  <a href="#"><img src="https://img.shields.io/badge/version-1.1.3-EF8B26" alt="버전 1.1.3"></a>
   <a href="#"><img src="https://img.shields.io/badge/macOS-14.0+-000000?logo=apple&logoColor=white" alt="macOS 14 이상"></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-6E7781" alt="GPL 2.0 이상"></a>
 </p>
@@ -45,10 +45,10 @@ xcode-select --install
 
 | 설치 파일 | SANE | 플러그인 |
 |---|---|---|
-| `negaflow-sane-1.1.2-mac26-arm64.dmg` | 패치판, macOS 26 이상 | `arm64` 전용 |
-| `negaflow-sane-1.1.2-mac26-universal.dmg` | 패치판, macOS 26 이상 | `arm64` + `x86_64` |
-| `negaflow-sane-1.1.2-mac14-arm64.dmg` | OpticFilm용, macOS 14 이상 | `arm64` 전용 |
-| `negaflow-sane-1.1.2-mac14-universal.dmg` | OpticFilm용, macOS 14 이상 | `arm64` + `x86_64` |
+| `negaflow-sane-1.1.3-mac26-arm64.dmg` | 패치판, macOS 26 이상 | `arm64` 전용 |
+| `negaflow-sane-1.1.3-mac26-universal.dmg` | 패치판, macOS 26 이상 | `arm64` + `x86_64` |
+| `negaflow-sane-1.1.3-mac14-arm64.dmg` | OpticFilm용, macOS 14 이상 | `arm64` 전용 |
+| `negaflow-sane-1.1.3-mac14-universal.dmg` | OpticFilm용, macOS 14 이상 | `arm64` + `x86_64` |
 
 `mac26` DMG에서는 `Install negaflow Scanner.pkg`를,
 `mac14` DMG에서는 `Install negaflow Scanner for OpticFilm.pkg`를 실행합니다.
@@ -129,6 +129,7 @@ swift build -c release
 |---|---|
 | Plustek OpticFilm 8100 | 프리뷰와 본스캔, 여러 해상도, 컬러와 흑백 |
 | Epson Perfection V700 | 프리뷰와 본스캔, 여러 해상도, 적외선 채널 |
+| Epson Perfection V500 Photo | 평판, 투과, 16비트, 적외선. Epson ICA 드라이버를 설치한 상태로 기여자가 확인 |
 
 목록에 없는 스캐너도 동작할 수 있습니다. 확인해 보지 못했을 뿐입니다.
 

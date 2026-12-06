@@ -3,11 +3,13 @@
 #include "app/backend.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <chrono>
 #include <system_error>
 #include <thread>
 #include <utility>
 
+#include "imaging/infrared_regrid.h"
 #include "imaging/merge.h"
 #include "imaging/tiff_io.h"
 #include "process/acquisition.h"
@@ -464,6 +466,16 @@ sane::ValidationResult Backend::sourceSpecificOptionsDump(
         }
         std::string selected;
         auto runError = runScanimage(*args, ownedByScanSession, &selected);
+        if (runError && process::isInactiveOptionError(runError->message)) {
+            // Color 모드에서도 color-correction 이 비활성인 기종(V500 Photo)은 그 옵션 없이
+            // 다시 조회한다. 장치를 다시 열지 않아도 되는 즉시 실패다.
+            const auto fallbackArgs = sane::capabilityRedumpArguments(
+                base, currentDevname, /*includeColorCorrection=*/false);
+            if (fallbackArgs && *fallbackArgs != *args) {
+                selected.clear();
+                runError = runScanimage(*fallbackArgs, ownedByScanSession, &selected);
+            }
+        }
         if (!runError) {
             if (sane::OptionDump{selected}.empty()) {
                 return error(ErrorCode::IoFailure,
@@ -832,7 +844,8 @@ sane::ValidationResult Backend::runSingleAcquisition(const sane::ScanOptions& op
                                                      double staleRetryProgress,
                                                      double progressLow,
                                                      double progressHigh,
-                                                     const ProgressCallback& progress) {
+                                                     const ProgressCallback& progress,
+                                                     std::optional<int> resolutionOverride) {
     const std::string raw = stripSanePrefix(options.scannerID);
     const std::string backend = sane::backendName(raw);
     const int attempts = process::attemptCount(backend);
@@ -854,7 +867,8 @@ sane::ValidationResult Backend::runSingleAcquisition(const sane::ScanOptions& op
         }
 
         const std::vector<std::string> args =
-            sane::makeScanimageArgs(devname, options, resolved.media, pass, brightnessOverride);
+            sane::makeScanimageArgs(devname, options, resolved.media, pass, brightnessOverride,
+                                    resolutionOverride);
 
         refreshEnvironment();
         process::ProgressTracker tracker;
@@ -941,6 +955,89 @@ sane::ValidationResult Backend::runSingleAcquisition(const sane::ScanOptions& op
     return error(ErrorCode::IoFailure, process::retriesExhaustedDetail(lastStderr));
 }
 
+namespace {
+
+// 컬러 스캔의 휘도를 `factor` 배 상자 평균으로 줄인다. 값은 16-bit 눈금이다.
+// macOS 는 CoreGraphics 로 DeviceGray 에 그려 줄이므로 값이 비트 단위로 같지는 않다.
+std::optional<imaging::GrayImage> loadAnalysisLuma(const std::filesystem::path& path, int factor) {
+    const auto bitmap = imaging::tiffio::loadScannerTIFF(path);
+    if (!bitmap || bitmap->width <= 0 || bitmap->height <= 0 || factor < 1) return std::nullopt;
+    imaging::GrayImage out;
+    out.width = bitmap->width / factor;
+    out.height = bitmap->height / factor;
+    if (out.width <= 0 || out.height <= 0) return std::nullopt;
+    out.pixels.assign(static_cast<std::size_t>(out.width) * out.height, 0.0f);
+    const double area = static_cast<double>(factor) * factor;
+    for (int y = 0; y < out.height; ++y) {
+        for (int x = 0; x < out.width; ++x) {
+            double sum = 0;
+            for (int dy = 0; dy < factor; ++dy) {
+                for (int dx = 0; dx < factor; ++dx) {
+                    const std::size_t i =
+                        (static_cast<std::size_t>(y * factor + dy) * bitmap->width + (x * factor + dx)) * 4;
+                    sum += 0.299 * bitmap->pixels[i] + 0.587 * bitmap->pixels[i + 1] +
+                           0.114 * bitmap->pixels[i + 2];
+                }
+            }
+            out.pixels[static_cast<std::size_t>(y) * out.width + x] =
+                static_cast<float>(sum / area * 65535.0);
+        }
+    }
+    return out;
+}
+
+// IR TIFF 를 원래 크기 그대로 16-bit 눈금 회색조로 읽는다.
+std::optional<imaging::GrayImage> loadInfrared(const std::filesystem::path& path) {
+    const auto bitmap = imaging::tiffio::loadScannerTIFF(path);
+    if (!bitmap || bitmap->width <= 0 || bitmap->height <= 0) return std::nullopt;
+    imaging::GrayImage out;
+    out.width = bitmap->width;
+    out.height = bitmap->height;
+    out.pixels.resize(static_cast<std::size_t>(out.width) * out.height);
+    for (std::size_t i = 0; i < out.pixels.size(); ++i) out.pixels[i] = bitmap->pixels[i * 4] * 65535.0f;
+    return out;
+}
+
+std::string formatShift(double rows, double columns) {
+    char text[160];
+    std::snprintf(text, sizeof(text),
+                  "Infrared registered to the color scan (shift at the middle row: %.0f rows, %.0f columns).",
+                  rows, columns);
+    return text;
+}
+
+}  // namespace
+
+std::optional<int> Backend::infraredResolutionOverride(const sane::ScanOptions& options,
+                                                       const ResolvedMedia& resolved) {
+    const sane::MediaSelection& media = resolved.media;
+    if (!resolved.expectedIdentity || !imaging::needsInfraredRegrid(resolved.expectedIdentity->model)) {
+        return std::nullopt;
+    }
+    if (media.irStrategy.kind != sane::IRStrategy::Kind::SeparateMode || !media.resolvedDPI) {
+        return std::nullopt;
+    }
+    std::string devname;
+    if (resolveDeviceAddress(options, resolved, false, &devname)) return std::nullopt;
+    std::vector<std::string> args{"-A", "-d", devname};
+    if (media.source) {
+        args.emplace_back("--source");
+        args.push_back(*media.source);
+    }
+    args.emplace_back("--mode");
+    args.push_back(media.irStrategy.value);
+    std::string dump;
+    if (runScanimage(args, true, &dump)) return std::nullopt;
+    const sane::ResolutionSpec spec = sane::OptionDump{dump}.resolutionSpec();
+    if (spec.kind != sane::ResolutionSpec::Kind::List) return std::nullopt;
+    return imaging::infraredFallbackDPI(*media.resolvedDPI, spec.list);
+}
+
+// 대응 원본: `SANEBackend.acquireInfraredPass`.
+//
+// Epson Perfection V500 Photo(`GT-X770`)는 IR 을 그 모드가 받는 해상도로 읽고, 본 스캔 격자로
+// 재샘플링하며 먼지로 잰 만큼 옮긴다(imaging/infrared_regrid). 다른 장치는 지금까지처럼 IR 을
+// 본 스캔과 같은 해상도로 한 번 읽고 파일에 손대지 않는다 — V700~V850 의 IR 이 그 경로다.
 void Backend::acquireInfraredPass(const sane::ScanOptions& options,
                                   const ResolvedMedia& resolved,
                                   const std::filesystem::path& mainOutputPath,
@@ -955,9 +1052,12 @@ void Backend::acquireInfraredPass(const sane::ScanOptions& options,
         event.message = "Scanning infrared";
         progress(event);
     }
+    // 장치의 IR 모드가 본 스캔 해상도를 받지 않으면 가까운 해상도로 읽고 아래에서 늘린다.
+    const std::optional<int> infraredDPI = infraredResolutionOverride(options, resolved);
     // **IR 실패는 본 스캔을 무효화하지 않는다**(I-10). 경고로 보고한다.
     if (auto irError = runSingleAcquisition(options, resolved, sane::AcquisitionPass::Infrared,
-                                            irPath, std::nullopt, 0.86, 0.80, 0.96, progress)) {
+                                            irPath, std::nullopt, 0.86, 0.80, 0.96, progress,
+                                            infraredDPI)) {
         removeQuietly(irPath);
         warnings->push_back("Infrared pass failed: " + irError->description());
         return;
@@ -967,6 +1067,53 @@ void Backend::acquireInfraredPass(const sane::ScanOptions& options,
         removeQuietly(irPath);
         warnings->push_back("Infrared pass produced an unreadable image; IR channel dropped.");
         return;
+    }
+
+    const bool regrid =
+        resolved.expectedIdentity && imaging::needsInfraredRegrid(resolved.expectedIdentity->model);
+    const auto [mainWidth, mainHeight] = imaging::tiffio::imageSize(mainOutputPath);
+    if (regrid && mainWidth > 0 && mainHeight > 0) {
+        // IR 패스는 컬러 패스와 스캔마다 다른 양만큼 어긋난다. 먼지로 이동량을 재서 맞춘다.
+        const int factor = imaging::registrationAnalysisFactor(mainWidth, mainHeight);
+        const auto luma = loadAnalysisLuma(mainOutputPath, factor);
+        const auto infrared = loadInfrared(irPath);
+        std::optional<imaging::InfraredRegistration> registration;
+        if (luma && infrared) {
+            registration = imaging::estimateInfraredRegistration(*luma, factor, *infrared);
+        }
+        const bool resized = width != mainWidth || height != mainHeight;
+        if (resized || registration) {
+            const auto tags = imaging::tiffio::readTags(irPath);
+            if (!infrared || !tags || tags->bitsPerSample != 16 || tags->samplesPerPixel != 1) {
+                removeQuietly(irPath);
+                warnings->push_back(
+                    "Infrared pass could not be resampled: IR TIFF 를 16-bit Gray 로 읽을 수 없어 "
+                    "크기를 맞추지 못했습니다.");
+                return;
+            }
+            const std::vector<std::uint16_t> pixels =
+                imaging::resampleInfrared(*infrared, mainWidth, mainHeight, registration);
+            if (!imaging::tiffio::writeGray16TIFF(pixels, mainWidth, mainHeight, irPath)) {
+                removeQuietly(irPath);
+                warnings->push_back(
+                    "Infrared pass could not be resampled: IR 크기 변환 결과를 쓸 수 없습니다.");
+                return;
+            }
+        }
+        if (resized) {
+            warnings->push_back("Infrared scanned at " + std::to_string(width) + "x" +
+                                std::to_string(height) + " pixels and resampled to " +
+                                std::to_string(mainWidth) + "x" + std::to_string(mainHeight) +
+                                " pixels to match the color scan.");
+        }
+        if (registration) {
+            const auto [rows, columns] = registration->shift(static_cast<double>(mainHeight) / 2);
+            warnings->push_back(formatShift(rows, columns));
+        } else {
+            warnings->push_back(
+                "Infrared could not be registered to the color scan (too little dust); it is used "
+                "unshifted.");
+        }
     }
     *outPath = irPath;
 }

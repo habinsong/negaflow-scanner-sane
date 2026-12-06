@@ -158,7 +158,8 @@ std::optional<ColorMode> validatedColorMode(const OptionDump& opts,
 }
 
 std::optional<std::vector<std::string>> capabilityRedumpArguments(const OptionDump& baseDump,
-                                                                  std::string_view devname) {
+                                                                  std::string_view devname,
+                                                                  bool includeColorCorrection) {
     const std::string backend = backendName(devname);
     const auto source = preferredTransparencySource(baseDump.enumValues("source"));
     const bool depthNeedsMode = baseDump.hasOption("depth") && !baseDump.isActive("depth");
@@ -169,7 +170,7 @@ std::optional<std::vector<std::string>> capabilityRedumpArguments(const OptionDu
     const auto selectedMode = mode.has_value() ? mode : baseDump.selectedEnumValue("mode");
 
     std::optional<std::string> colorCorrection;
-    if (backend == "epson2" && selectedMode.has_value() &&
+    if (includeColorCorrection && backend == "epson2" && selectedMode.has_value() &&
         contains(toLower(*selectedMode), "color")) {
         colorCorrection = epsonRawColorCorrection(baseDump);
     }

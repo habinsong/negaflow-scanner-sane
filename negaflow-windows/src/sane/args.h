@@ -46,11 +46,15 @@ enum class AcquisitionPass { Main, Infrared };
 ///
 /// `brightnessOverride` 는 다중 노출 브래킷에서 패스별 밝기를 강제할 때 쓴다.
 /// 값이 있으면 `options.brightnessAdjustment` 보다 우선한다.
+///
+/// `resolutionOverride` 는 `--resolution` 값만 바꾼다. Epson V500 Photo 의 IR 패스처럼
+/// 장치가 본 스캔 해상도를 그 모드에서 받지 않을 때 쓴다(imaging/infrared_regrid).
 [[nodiscard]] std::vector<std::string> makeScanimageArgs(
     std::string_view devname,
     const ScanOptions& options,
     const MediaSelection& media,
     AcquisitionPass pass = AcquisitionPass::Main,
-    std::optional<int> brightnessOverride = std::nullopt);
+    std::optional<int> brightnessOverride = std::nullopt,
+    std::optional<int> resolutionOverride = std::nullopt);
 
 }  // namespace negaflow::sane

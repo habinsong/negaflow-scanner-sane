@@ -795,6 +795,9 @@ let redumpCases: [(String, String, String)] = [
 for (label, dumpText, dev) in redumpCases {
     let a = SANEBackend.capabilityRedumpArguments(baseDump: dumpText, devname: dev)
     emit("redump[" + label + "]", a.map { $0.joined(separator: " ") } ?? "<nil>")
+    let b = SANEBackend.capabilityRedumpArguments(
+        baseDump: dumpText, devname: dev, includeColorCorrection: false)
+    emit("redumpNoCC[" + label + "]", b.map { $0.joined(separator: " ") } ?? "<nil>")
 }
 
 // =========================================================================
@@ -833,10 +836,54 @@ let stderrSamples: [(String, String)] = [
     ("rounded", "scanimage: rounded value of resolution from 2000 to 2400"),
     ("ROUNDED", "ROUNDED VALUE OF x"),
     ("other", "something else entirely"),
+    ("inactiveOption", "scanimage: attempted to set inactive option color-correction"),
 ]
 for (label, text) in stderrSamples {
     emit("stale[" + label + "]", String(SANEBackend.isStaleDeviceError(text)))
     emit("inexact[" + label + "]", String(SANEBackend.containsInexactOptionWarning(text)))
+    emit("inactive[" + label + "]", String(SANEBackend.isInactiveOptionError(text)))
+}
+
+// =========================================================================
+// imaging/infrared_regrid — V500 Photo 의 IR 재격자화. 순수 함수만 대조한다.
+// =========================================================================
+
+do {
+    func dbits(_ d: Double) -> String { String(format: "%016llx", d.bitPattern) }
+    func regridBits(_ f: Float) -> String { String(format: "%08x", f.bitPattern) }
+    let models = ["GT-X770", "gt-x770", "Perfection V500 Photo", "GT-X900", "GT-X980", "Perfection V850 Pro", ""]
+    for (i, model) in models.enumerated() {
+        var media = SANEBackend.MediaSelection()
+        media.expectedDeviceIdentity = SANEBackend.DeviceIdentity(vendor: "Epson", model: model)
+        emit("regrid.needs[\(i)]", String(SANEBackend.needsInfraredRegrid(media)))
+    }
+    let fallbacks: [(Int, [Int])] = [
+        (6400, [800, 1600, 3200]), (1600, [800, 1600, 3200]), (400, [800, 1600, 3200]),
+        (2400, []), (2000, [3200, 800, 1600]),
+    ]
+    for (i, c) in fallbacks.enumerated() {
+        let r = SANEBackend.infraredFallbackDPI(requested: c.0, available: c.1)
+        emit("regrid.fallback[\(i)]", r.map(String.init) ?? "<nil>")
+    }
+    let lines: [([Double], [Double], [Double])] = [
+        ([0, 100, 200, 300], [5, 7, 9, 11], [1, 2, 1, 3]),
+        ([10, 30, 55, 80], [-3, 0.5, 1, 2.25], [0.4, 1.2, 0.7, 2.0]),
+        ([40, 40, 40], [1, 2, 3], [1, 1, 1]),
+    ]
+    for (i, c) in lines.enumerated() {
+        let (a, b) = SANEBackend.weightedLine(x: c.0, y: c.1, w: c.2)
+        emit("regrid.line[\(i)]", dbits(a) + "," + dbits(b))
+    }
+    var many = [Float](repeating: 0, count: 5000)
+    for i in 0..<many.count { many[i] = Float((i * 7919) % 1000) / 37.0 - 13.0 }
+    emit("regrid.sigma[many]", dbits(SANEBackend.robustSigma(many)))
+    emit("regrid.sigma[few]", dbits(SANEBackend.robustSigma([1, 2, 3])))
+    var grid = [Float](repeating: 0, count: 7 * 5)
+    for i in 0..<grid.count { grid[i] = Float((i * 31) % 17) * 0.75 }
+    for radius in [1, 2, 7] {
+        let m = SANEBackend.boxMean(grid, width: 7, height: 5, radius: radius)
+        emit("regrid.box[\(radius)]", m.map(regridBits).joined())
+    }
 }
 
 // =========================================================================

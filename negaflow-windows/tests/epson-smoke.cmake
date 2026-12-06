@@ -340,6 +340,21 @@ string(FIND "${ir_args}" "--source Transparency Unit --mode Infrared" found_ir_k
 expect("IR 패스도 같은 투과 소스를 쓴다" found_ir_keeps_source GREATER -1)
 string(FIND "${ir_args}" "--resolution 2400" found_ir_res)
 expect("IR 패스가 본스캔과 같은 해상도로 돈다" found_ir_res GREATER -1)
+# V500 Photo(GT-X770)만 IR 해상도 목록을 Infrared 모드로 다시 조회하고 IR 을 다시 그린다.
+# GT-X980 은 V700~V850 처럼 실기로 검증된 경로라, 스캔 도중 장치를 한 번 더 여는 그 조회도,
+# 재샘플링·정렬 경고도 없어야 한다.
+set(ir_probe_count 0)
+string(REPLACE "\n" ";" ir_arg_lines "${ir_args}")
+foreach(ir_line IN LISTS ir_arg_lines)
+    if(ir_line MATCHES "^-A " AND ir_line MATCHES "--mode Infrared")
+        math(EXPR ir_probe_count "${ir_probe_count} + 1")
+    endif()
+endforeach()
+expect("검증된 Epson 은 스캔 중 Infrared 모드 조회를 하지 않는다" ir_probe_count EQUAL 0)
+string(FIND "${ir_out}" "resampled to" found_ir_resample)
+expect("검증된 Epson 의 IR 은 재샘플링하지 않는다" found_ir_resample EQUAL -1)
+string(FIND "${ir_out}" "registered to the color scan" found_ir_registration)
+expect("검증된 Epson 의 IR 은 정렬 이동을 하지 않는다" found_ir_registration EQUAL -1)
 
 set(ENV{NEGAFLOW_VSCAN_ARGLOG} "${ARGLOG}")
 

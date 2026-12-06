@@ -364,6 +364,67 @@ bool writeRGB16TIFF(std::span<const std::uint16_t> pixels,
     return true;
 }
 
+bool writeGray16TIFF(std::span<const std::uint16_t> pixels,
+                    int width,
+                    int height,
+                    const std::filesystem::path& path) {
+    if (width <= 0 || height <= 0) return false;
+    const std::size_t needed = static_cast<std::size_t>(width) * height;
+    if (pixels.size() < needed) return false;
+
+    // 같은 디렉터리에 임시 이름으로 쓴다 — 다른 볼륨이면 rename 이 원자적이지 않다.
+    std::filesystem::path temporary = path;
+    temporary += ".partial";
+
+    {
+        const TiffHandle tif = openWrite(temporary);
+        if (!tif) return false;
+
+        TIFFSetField(tif.get(), TIFFTAG_IMAGEWIDTH, static_cast<std::uint32_t>(width));
+        TIFFSetField(tif.get(), TIFFTAG_IMAGELENGTH, static_cast<std::uint32_t>(height));
+        TIFFSetField(tif.get(), TIFFTAG_BITSPERSAMPLE, static_cast<std::uint16_t>(16));
+        TIFFSetField(tif.get(), TIFFTAG_SAMPLESPERPIXEL, static_cast<std::uint16_t>(1));
+        TIFFSetField(tif.get(), TIFFTAG_PHOTOMETRIC,
+                     static_cast<std::uint16_t>(PHOTOMETRIC_MINISBLACK));
+        TIFFSetField(tif.get(), TIFFTAG_PLANARCONFIG,
+                     static_cast<std::uint16_t>(PLANARCONFIG_CONTIG));
+        TIFFSetField(tif.get(), TIFFTAG_SAMPLEFORMAT,
+                     static_cast<std::uint16_t>(SAMPLEFORMAT_UINT));
+        TIFFSetField(tif.get(), TIFFTAG_ORIENTATION,
+                     static_cast<std::uint16_t>(ORIENTATION_TOPLEFT));
+        // 무압축으로 통일한다. 중간 산출물이고, LZW 는 스캐너 노이즈에서
+        // 효과가 거의 없이 CPU 만 쓴다.
+        TIFFSetField(tif.get(), TIFFTAG_COMPRESSION,
+                     static_cast<std::uint16_t>(COMPRESSION_NONE));
+        TIFFSetField(tif.get(), TIFFTAG_ROWSPERSTRIP,
+                     TIFFDefaultStripSize(tif.get(), 0));
+        // ICC 프로파일과 TransferFunction 을 **넣지 않는다.**
+        // 본체가 태그 없는 16-bit linear 로 재해석한다.
+
+        for (int y = 0; y < height; ++y) {
+            // libtiff 가 파일 바이트 순서에 맞춰 변환한다. 우리는 호스트 순서
+            // 값을 그대로 넘긴다 — 손으로 뒤집으면 값이 망가진다.
+            const auto* scanline = pixels.data() + static_cast<std::size_t>(y) * width;
+            // TIFFWriteScanline 은 버퍼를 수정할 수 있어 const 를 받지 않는다.
+            // 압축이 없으므로 실제로는 건드리지 않지만 규약을 지켜 복사한다.
+            std::vector<std::uint16_t> mutableRow(scanline,
+                                                  scanline + static_cast<std::size_t>(width));
+            if (TIFFWriteScanline(tif.get(), mutableRow.data(), static_cast<std::uint32_t>(y), 0) <
+                0) {
+                return false;
+            }
+        }
+    }  // TIFFClose 가 여기서 불린다. rename 전에 닫혀야 한다.
+
+    std::error_code ec;
+    std::filesystem::rename(temporary, path, ec);
+    if (ec) {
+        std::filesystem::remove(temporary, ec);
+        return false;
+    }
+    return true;
+}
+
 std::pair<int, int> imageSize(const std::filesystem::path& path) {
     const TiffHandle tif = openRead(path);
     if (!tif) return {0, 0};

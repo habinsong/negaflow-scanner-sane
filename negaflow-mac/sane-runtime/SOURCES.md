@@ -1,6 +1,6 @@
 # SANE runtime — sources and patches
 
-최종 갱신: 2026-11-03
+최종 갱신: 2026-12-06
 
 Windows 빌드가 쓰는 SANE 런타임의 출처와 변경 내용을 적는다.
 플러그인은 이 런타임을 **자식 프로세스(`scanimage.exe`)로 실행**하고 링크하지
@@ -40,6 +40,7 @@ Windows 빌드가 쓰는 SANE 런타임의 출처와 변경 내용을 적는다.
 | `013-opticfilm-7400-v1-wait-for-park.patch` | 이 저장소 | 012 가 새로 쓴 7400 v1 행에 008 의 `MUST_WAIT` 을 되살린다 |
 | `014-coolscan-depth-list.patch` | [sane-backends 9bea1ee2](https://gitlab.com/sane-project/backends/-/commit/9bea1ee256c744098576acee98053e094b4a14a2) | `coolscan2`/`coolscan3` 의 깊이 word list 할당 수정. 맥 formula 에는 1.0.3 부터 있었고 Windows 에만 빠져 있었다 |
 | `015-gl128-libcxx-constexpr-pair.patch` | 이 저장소 | 012 의 `gl128.cpp` 한 줄이 libc++ 의 C++11 모드에서 컴파일되지 않던 것을 고친다. 아래 참조 |
+| `016-epson2-v500-interpreter.patch` | 이 저장소(맥 formula 의 V500 패치를 Windows 로 옮김, 원 기여 Manuel de Prada) | Epson Perfection V500 Photo 를 사용자가 설치한 Epson 드라이버의 인터프리터로 연다. `04b8:0130` 에서만 켜진다. 아래 참조 |
 
 ### 005 — usbscan.sys 백엔드
 
@@ -450,11 +451,11 @@ libc++ 라 같은 자리에서 멈춘다.
 - 아카이브에 001~015 를 적용해 GCC 와 clang + libc++ 각각으로 빌드, `genesys_unit_tests`
   1043/1043 통과
 
-### macOS 전용 — `epson2` 의 Epson 인터프리터
+### macOS — `epson2` 의 Epson 인터프리터
 
-formula 의 `__END__` payload 끝에 붙은 패치이고 version 은 `1.4.0-negaflow.6` 이다. Windows 의
-패치 목록(001~015)에는 없다. 코드가 `dlfcn.h` 를 쓰므로 `#ifdef __APPLE__` 안에 두었고, 그 밖에서는
-아무것도 하지 않는 대체 함수만 남는다.
+formula 의 `__END__` payload 끝에 붙은 패치이고 version 은 `1.4.0-negaflow.6` 이다. Manuel de Prada 가
+기여했다. 코드가 `dlfcn.h` 를 쓰므로 `#ifdef __APPLE__` 안에 두었고, 그 밖에서는 아무것도 하지 않는
+대체 함수만 남는다. Windows 는 로더가 달라 016 으로 따로 둔다(아래).
 
 Perfection V500 Photo(GT-X770, `04b8:0130`)는 버스 위에서 ESC/I 를 쓰지 않는다. Epson 의 macOS
 ICA 드라이버에 든 `Interpreter 7C` 번들이 ESC/I 를 에뮬레이트하며 스캐너 고유의 프로토콜로 바꾼다.
@@ -474,6 +475,38 @@ ICA 드라이버에 든 `Interpreter 7C` 번들이 ESC/I 를 에뮬레이트하�
 확인: 실기(Perfection V500 Photo, macOS 27, Apple Silicon)에서 평판, 투과, 16비트, 800, 1600, 3200 dpi
 적외선 스캔을 했다. 800 dpi 한 프레임의 RGB 와 IR 은 1 픽셀 안에서 겹친다. 호출 규약은 번들의
 디스어셈블리로 읽었고, 적외선 `FS W` 값은 VueScan 의 호출 기록과 같다. 다른 모델은 확인하지 않았다.
+
+### 016 — Windows 의 `epson2` Epson 인터프리터
+
+맥 formula 의 V500 패치를 Windows 런타임으로 옮긴 것이다. 백엔드 쪽 변경(제품 ID, GT-X770 의 적외선
+모드, 옵션 컨트롤 3, sub 해상도 2400, 1/3200 인치 투과 영역, 12·14·16 비트 탐색)은 같고, 모두
+인터프리터가 켜졌을 때만, 곧 `04b8:0130` 일 때만 탄다. 다른 장치는 이 패치 전과 똑같이 동작한다.
+맥 formula 의 스캔 높이 수정(`((int) SANE_UNFIX` → `(SANE_UNFIX`)은 Windows 런타임에 없으므로 그
+줄은 upstream 대로 두고 `dpi` 만 `ydpi` 로 바꾼다. V500 이 아니면 `ydpi == dpi` 다.
+
+로더만 다르다. Epson 의 V500 Windows 드라이버(EPSON Scan 3.7.7.0, `PerfV500_3770_AM.exe`)를 풀어 본
+결과다. 설치 파일은 실행하지 않았다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 라이브러리 | x64 드라이버(`Es7c.inf` 의 `USB.ES7CXP.x64`)가 `%SystemRoot%\System32\esxuin7c.dll` 을 `ExtCmdModule` 로 둔다. 32비트 `esint7c.dll` 은 SysWOW64 용이라 쓰지 않는다. `EPSON2_INTERPRETER` 로 바꾼다 |
+| 내보내는 함수 | `INTInit`, `INTRead`, `INTWrite`, `INTClose`(맥 번들과 같은 이름). `INTRead` 와 `INTWrite` 는 같은 함수다 — 방향은 인터프리터가 ESC/I 상태로 정한다 |
+| `INTInit` | 인자가 둘이다: 읽기 콜백, 쓰기 콜백. Epson 의 `esxwiaml.dll` 이 그렇게 부른다 |
+| 콜백 | `int cb(void *buf, unsigned size)`. Epson 은 `IStiDevice::RawReadData` / `RawWriteData` 의 성공(HRESULT ≥ 0)을 1 로 돌려준다. 같은 판정을 `sanei_usb_read_bulk` / `write_bulk` 의 성공으로 한다 |
+| 펌웨어 | 인터프리터는 파일을 열지 않는다(파일 API 를 가져오지 않음). Epson 의 `esxwia7c.dll` 이 장치를 열 때 `ESC 0x03` 을 보내 2바이트 상태를 읽고, 첫 바이트의 0x10 이 꺼져 있으면 `System32\ESFW7C.BIN` 을 올린다: 앞 0x100 바이트 헤더를 건너뛴 본문(최대 0x10001 바이트)의 마지막 바이트를 앞 바이트들의 8비트 합으로 덮고, `ESC 0x06`→ACK(0x06), 길이 4바이트(LE), 본문을 0xFFF0 바이트씩, 마지막 바이트, ACK, `ESC 0x16`→ACK, `0x80`→ACK. 패치가 같은 순서로 한다. `EPSON2_FIRMWARE` 로 바꾼다 |
+| 장치 접근 | 005 의 usbscan 백엔드로 Epson 이 묶어 둔 `usbscan.sys` 를 그대로 쓴다. 설치 프로그램의 INF 에는 V500 을 넣지 않는다 — 드라이버를 바꾸면 Epson 파일이 쓸모없어지고, 1.1.1 의 복합기처럼 사용자의 기존 드라이버를 빼앗는다 |
+| 배포 | Epson 의 DLL·펌웨어는 저장소, 설치본, 대응 소스 어디에도 넣지 않는다. 사용자 PC 에 설치된 Epson 드라이버에서 실행 시에만 읽는다 |
+
+확인(2026-12-06):
+
+- Windows 빌드 PC 에서 001~016 을 적용해 MSYS2 UCRT64 로 런타임을 빌드했다(`pkgrel=7`). PKGBUILD 가
+  `-Wno-implicit-function-declaration` 따위를 켜 두므로 epson2 네 파일을 따로
+  `-Wall -Wextra -Werror=implicit-function-declaration -Werror=int-conversion
+  -Werror=incompatible-pointer-types` 로 다시 컴파일했고 경고 없이 통과했다
+- `libsane-epson2-1.dll` 이 `LoadLibraryW`, `GetSystemDirectoryW`, `GetProcAddress`, `FreeLibrary` 를
+  가져오는 것을 확인했다
+- V500 실기는 없어 확인하지 못했다. 호출 규약과 펌웨어 절차는 위 드라이버 파일의 내보내기 표와
+  디스어셈블리로 읽었다
 
 ## 다시 만드는 법
 

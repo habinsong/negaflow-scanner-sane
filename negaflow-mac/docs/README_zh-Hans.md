@@ -3,7 +3,7 @@
 <p align="center">把 SANE 胶片扫描仪接到 macOS 上 negaflow 的插件</p>
 
 <p align="center">
-  <a href="#"><img src="https://img.shields.io/badge/version-1.1.2-EF8B26" alt="1.1.2"></a>
+  <a href="#"><img src="https://img.shields.io/badge/version-1.1.3-EF8B26" alt="1.1.3"></a>
   <a href="#"><img src="https://img.shields.io/badge/macOS-14.0+-000000?logo=apple&logoColor=white" alt="macOS 14 及以上"></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-6E7781" alt="GPL 2.0+"></a>
 </p>
@@ -44,10 +44,10 @@ xcode-select --install
 
 | DMG | SANE | 插件 |
 |---|---|---|
-| `negaflow-sane-1.1.2-mac26-arm64.dmg` | 打过补丁，macOS 26 及以上 | `arm64` |
-| `negaflow-sane-1.1.2-mac26-universal.dmg` | 打过补丁，macOS 26 及以上 | `arm64` + `x86_64` |
-| `negaflow-sane-1.1.2-mac14-arm64.dmg` | 给 OpticFilm 用，macOS 14 及以上 | `arm64` |
-| `negaflow-sane-1.1.2-mac14-universal.dmg` | 给 OpticFilm 用，macOS 14 及以上 | `arm64` + `x86_64` |
+| `negaflow-sane-1.1.3-mac26-arm64.dmg` | 打过补丁，macOS 26 及以上 | `arm64` |
+| `negaflow-sane-1.1.3-mac26-universal.dmg` | 打过补丁，macOS 26 及以上 | `arm64` + `x86_64` |
+| `negaflow-sane-1.1.3-mac14-arm64.dmg` | 给 OpticFilm 用，macOS 14 及以上 | `arm64` |
+| `negaflow-sane-1.1.3-mac14-universal.dmg` | 给 OpticFilm 用，macOS 14 及以上 | `arm64` + `x86_64` |
 
 `mac26` 的 DMG 里运行 `Install negaflow Scanner.pkg`，`mac14` 的运行
 `Install negaflow Scanner for OpticFilm.pkg`。
@@ -113,6 +113,7 @@ swift build -c release
 |---|---|
 | Plustek OpticFilm 8100 | 预览与正式扫描、多档分辨率、彩色与灰度 |
 | Epson Perfection V700 | 预览与正式扫描、多档分辨率、红外通道 |
+| Epson Perfection V500 Photo | 平板、透射、16 位、红外，由贡献者在安装 Epson ICA 驱动后确认 |
 
 不在表里的扫描仪也可能能用，只是没验证过。
 

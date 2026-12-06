@@ -16,6 +16,11 @@ struct VirtualSANEDevice: Sendable {
     let previewArea: ScanArea
     let fullScanResolution: Resolution
     let supportsInfrared: Bool
+    /// `-A --mode Infrared` 에 돌려줄 옵션 덤프. nil 인 기종에 그 조회가 오면 투과 덤프를
+    /// 돌려준다 — 조회를 아예 하지 않아야 하는 기종은 호출 기록으로 검사한다.
+    var infraredOptionDump: String? = nil
+    /// Infrared 모드 패스가 돌려줄 TIFF 크기. 본 스캔(60x40)과 다르면 재샘플링 경로를 탄다.
+    var infraredPassSize: (width: Int, height: Int) = (width: 60, height: 40)
 
     var scannerID: String { "sane-\(address)" }
 
@@ -24,6 +29,27 @@ struct VirtualSANEDevice: Sendable {
         epson(name: "Epson Perfection V750", model: "Perfection V750 Photo", productID: "0x012c"),
         epson(name: "Epson Perfection V800", model: "Perfection V800 Photo", productID: "0x0151"),
         epson(name: "Epson Perfection V850", model: "Perfection V850 Pro", productID: "0x0151"),
+    ]
+
+    /// Infrared 모드를 노출하는 Epson. 패치한 `epson2` 가 `scanimage -L` 로 내는 모델명을 쓴다.
+    ///
+    /// V700~V850 의 IR 패스는 본 스캔과 같은 해상도·같은 격자로 들어온다. V500 Photo 만 Epson
+    /// 인터프리터를 거쳐 IR 해상도가 800/1600/3200 으로 제한되고 격자가 어긋난다.
+    static let epsonInfraredFlatbeds: [VirtualSANEDevice] = [
+        epson(name: "Epson Perfection V700 (IR)", model: "GT-X900", productID: "0x012c", infrared: true),
+        epson(name: "Epson Perfection V750 (IR)", model: "GT-X900", productID: "0x012c", infrared: true),
+        epson(name: "Epson Perfection V800 (IR)", model: "GT-X980", productID: "0x0151", infrared: true),
+        epson(name: "Epson Perfection V850 (IR)", model: "GT-X980", productID: "0x0151", infrared: true),
+        epson(
+            name: "Epson Perfection V500 Photo",
+            model: "GT-X770",
+            productID: "0x0130",
+            infrared: true,
+            resolutionSpec: "200|400|800|1600|6400dpi [200]",
+            infraredResolutionSpec: "800|1600|3200dpi [800]",
+            infraredPassSize: (width: 30, height: 20),
+            fullScanResolution: Resolution(6400)
+        ),
     ]
 
     static let opticFilmScanners: [VirtualSANEDevice] = [
@@ -63,7 +89,16 @@ struct VirtualSANEDevice: Sendable {
     /// 135i(1436)는 칩조차 확인되지 않았다.
     static let unsupportedOpticFilmProductIDs: Set<String> = ["0x1824", "0x181f", "0x182f", "0x1436"]
 
-    private static func epson(name: String, model: String, productID: String) -> VirtualSANEDevice {
+    private static func epson(
+        name: String,
+        model: String,
+        productID: String,
+        infrared: Bool = false,
+        resolutionSpec: String = "50..6400dpi (in steps of 1) [300]",
+        infraredResolutionSpec: String? = nil,
+        infraredPassSize: (width: Int, height: Int) = (width: 60, height: 40),
+        fullScanResolution: Resolution = Resolution(2400)
+    ) -> VirtualSANEDevice {
         VirtualSANEDevice(
             name: name,
             vendor: "Epson",
@@ -75,18 +110,33 @@ struct VirtualSANEDevice: Sendable {
             baseOptionDump: epsonOptionDump(
                 selectedSource: "Flatbed",
                 widthMM: 215.9,
-                heightMM: 297.18
+                heightMM: 297.18,
+                infrared: infrared,
+                resolutionSpec: resolutionSpec
             ),
             // 실기(GT-X900)의 필름 홀더용 투과 source 범위. 8x10 가이드용(203.2×254)보다
             // 좁지만 렌즈가 달라 실측 1.76배 선명하다.
             optionDump: epsonOptionDump(
                 selectedSource: "Transparency Unit",
                 widthMM: 149.8,
-                heightMM: 246.3
+                heightMM: 246.3,
+                infrared: infrared,
+                resolutionSpec: resolutionSpec
             ),
             previewArea: ScanArea(widthMM: 149.8, heightMM: 246.3),
-            fullScanResolution: Resolution(2400),
-            supportsInfrared: false
+            fullScanResolution: fullScanResolution,
+            supportsInfrared: infrared,
+            infraredOptionDump: infraredResolutionSpec.map {
+                epsonOptionDump(
+                    selectedSource: "Transparency Unit",
+                    widthMM: 149.8,
+                    heightMM: 246.3,
+                    infrared: true,
+                    resolutionSpec: $0,
+                    selectedMode: "Infrared"
+                )
+            },
+            infraredPassSize: infraredPassSize
         )
     }
 
@@ -191,16 +241,20 @@ struct VirtualSANEDevice: Sendable {
     private static func epsonOptionDump(
         selectedSource: String,
         widthMM: Double,
-        heightMM: Double
+        heightMM: Double,
+        infrared: Bool = false,
+        resolutionSpec: String = "50..6400dpi (in steps of 1) [300]",
+        selectedMode: String = "Color"
     ) -> String {
-        """
+        let modes = infrared ? "Lineart|Gray|Color|Infrared" : "Lineart|Gray|Color"
+        return """
         All options specific to device `epson2':
           Scan Mode:
-            --mode Lineart|Gray|Color [Color]
+            --mode \(modes) [\(selectedMode)]
             --source Flatbed|Transparency Unit|TPU8x10 [\(selectedSource)]
             --preview[=(yes|no)] [no]
             --depth 8|16 [8]
-            --resolution 50..6400dpi (in steps of 1) [300]
+            --resolution \(resolutionSpec)
             --film-type Positive Film|Negative Film|Positive Slide|Negative Slide [Positive Film]
             --gamma-correction Default|User defined|High density printing|Low density printing|High contrast printing [Default]
             --color-correction None|Built in CCT profile|User defined CCT profile [Built in CCT profile]
@@ -231,6 +285,10 @@ struct VirtualScanimageFixture {
         try device.baseOptionDump.write(to: baseOptionsURL, atomically: true, encoding: .utf8)
         let optionsURL = root.appendingPathComponent("selected-options.txt")
         try device.optionDump.write(to: optionsURL, atomically: true, encoding: .utf8)
+        let infraredOptionsURL = root.appendingPathComponent("infrared-options.txt")
+        if let dump = device.infraredOptionDump {
+            try dump.write(to: infraredOptionsURL, atomically: true, encoding: .utf8)
+        }
 
         let preview8URL = root.appendingPathComponent("preview-8.tiff")
         let preview16URL = root.appendingPathComponent("preview-16.tiff")
@@ -264,6 +322,13 @@ struct VirtualScanimageFixture {
             to: secondROIURL
         )
         try writeVirtualGray16TIFF(width: 60, height: 40, seed: 59, to: infraredURL)
+        let epsonInfraredURL = root.appendingPathComponent("epson-infrared-16.tiff")
+        try writeVirtualGray16TIFF(
+            width: device.infraredPassSize.width,
+            height: device.infraredPassSize.height,
+            seed: 97,
+            to: epsonInfraredURL
+        )
 
         let deviceLine = "device `\(device.address)' is a \(device.vendor) \(device.model) \(device.deviceType)"
         let formattedDeviceLine = "\(device.address)\t\(device.vendor)\t\(device.model)\t\(device.deviceType)"
@@ -290,6 +355,11 @@ struct VirtualScanimageFixture {
         fi
         if [ "$1" = "-A" ]; then
           case " $* " in
+            *"--mode Infrared"*)
+              if [ -f \(shellQuote(infraredOptionsURL.path)) ]; then
+                exec /bin/cat \(shellQuote(infraredOptionsURL.path))
+              fi
+              exec /bin/cat \(shellQuote(optionsURL.path)) ;;
             *"--source Transparency Unit"*) exec /bin/cat \(shellQuote(optionsURL.path)) ;;
             *) exec /bin/cat \(shellQuote(baseOptionsURL.path)) ;;
           esac
@@ -311,6 +381,7 @@ struct VirtualScanimageFixture {
         fi
         case "$args" in
           *"--source Transparency Adapter Infrared"*) source=\(shellQuote(infraredURL.path)) ;;
+          *"--mode Infrared"*) source=\(shellQuote(epsonInfraredURL.path)) ;;
           *"--preview=yes"*"--depth 8"*) source=\(shellQuote(preview8URL.path)) ;;
           *"--preview=yes"*) source=\(shellQuote(preview16URL.path)) ;;
           *"-l 90 -t 120"*) source=\(shellQuote(secondROIURL.path)) ;;

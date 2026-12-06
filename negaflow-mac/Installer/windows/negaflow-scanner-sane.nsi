@@ -344,23 +344,17 @@ Section "설치"
   WriteRegDWORD HKCU "${REGKEY}" "EstimatedSize" $0
   ${LOG} "제거 정보를 등록했다 ($0 KB)"
 
-  ; --- 확인 ---
-  ; 설치했다고 말하기 전에 실제로 도는지 본다. 스캐너가 없어도 플러그인은
-  ; 빈 목록을 내고 정상 종료해야 한다. 여기서 걸리는 대표적인 실패가 의존
-  ; DLL 누락이고, 그것은 개발 기계에서는 PATH 때문에 안 보인다.
-  nsExec::ExecToStack '"$INSTDIR\${EXENAME}" detect'
+  ; 설치 후 검색은 진단용입니다. 장치·드라이버 상태로 설치 성공을 뒤집지 않습니다.
+  nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\${EXENAME}" detect'
   Pop $0
   Pop $1
   ${If} $0 != 0
-    ${LOG} "확인 실패 (종료 코드 $0): $1"
-    FileClose $LogFile
-    CopyFiles /SILENT "$TEMP\${LOGNAME}" "$INSTDIR\install.log"
-    DetailPrint "확인 실패: $1"
-    ${SAY} MB_ICONSTOP "설치는 됐지만 플러그인이 동작하지 않습니다 (종료 코드 $0).$\n$\n$1"
-    Abort "설치 후 확인에 실패했습니다."
+    ${LOG} "장치 검색 진단 (종료 코드 $0): $1"
+    DetailPrint "장치 검색 진단: $1"
+  ${Else}
+    ${LOG} "확인 완료: $1"
+    DetailPrint "확인 완료: 플러그인이 동작합니다."
   ${EndIf}
-  ${LOG} "확인 완료: $1"
-  DetailPrint "확인 완료: 플러그인이 동작합니다."
 
   ; --- 스캐너 통로 ---
   ;
@@ -395,11 +389,10 @@ Section "설치"
         ${LOG} "스캐너 통로 열기 실패: 관리자 스크립트가 성공 표식을 남기지 않았다"
         DetailPrint "스캐너 통로를 열지 못했습니다. 관리자 PowerShell 오류를 확인하십시오."
         ${SAY} MB_ICONSTOP "플러그인은 설치됐지만 스캐너 통로를 열지 못했습니다.$\n$\n관리자 PowerShell 에 표시된 오류를 확인한 뒤 usbscan-bind\install.ps1 을 다시 실행하십시오."
-        SetErrorLevel 1
       ${Else}
         ${LOG} "스캐너 통로 열기를 완료했다"
         ; 열렸는지는 말이 아니라 목록으로 확인한다.
-        nsExec::ExecToStack '"$INSTDIR\${EXENAME}" detect'
+        nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\${EXENAME}" detect'
         Pop $0
         Pop $1
         ${LOG} "통로를 연 뒤 detect (종료 코드 $0): $1"

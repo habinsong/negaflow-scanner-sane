@@ -51,6 +51,8 @@ Téléchargez l'installateur correspondant à votre système depuis
 negaflow et approuvez le module. Sur macOS l'installateur met aussi SANE en place via Homebrew. Sur
 Windows les binaires SANE sont déjà dans l'installateur.
 
+L’installateur macOS ne bloque pas l’installation selon des chemins de SDK supposés. Homebrew signale les erreurs d’outils de développement lorsqu’ils sont nécessaires. Sous Windows, la détection des appareils après installation sert au diagnostic. L’absence d’appareil ou l’échec d’une configuration facultative du pilote ne transforme pas une installation terminée du plug-in en échec.
+
 | Plateforme | Page |
 |---|---|
 | macOS | [Installer sur macOS](negaflow-mac/docs/README_fr.md) |

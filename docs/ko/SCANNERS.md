@@ -23,6 +23,7 @@
 | Plustek OpticFilm 9000i Ai, USB `07b3:182f` | 없음 | Unsupported | 사용 가능한 장치로 처리하지 않음 |
 | Plustek OpticFilm 120, 120 Pro, 135, 135i | 없음 | Unsupported | 사용 가능한 장치로 처리하지 않음 |
 | Epson Perfection V700/V750(GT-X900), V800/V850(GT-X980) | `epson2` | Good | 보고된 경우 투과 소스와 위치 지정 플랫베드 영역 사용 |
+| Epson Perfection V500 Photo(GT-X770, USB `04b8:0130`) | `epson2`, 패치된 SANE만 | macOS는 기여자가 실기에서 확인: 플랫베드, 투과, 16비트, 적외선. Windows는 실기 미확인 | Epson 자체 드라이버 필요(Mac은 ICA, Windows는 EPSON Scan). 아래 참고 |
 | Nikon Coolscan LS-40 ED, LS-50 ED, LS-5000 ED (USB) | `coolscan3`, `coolscan2` | Complete(LS-40), Minimal(LS-50), Untested(LS-5000) | 아래 제약이 있는 필름 전용 스캐너 경로, 실기 미확인 |
 | Nikon Coolscan LS-4000 ED, LS-8000 ED (IEEE 1394 / FireWire) | SBP-2를 거친 `coolscan3`, `coolscan2` | Linux 기준 Good | macOS 26에서는 사용 불가, Windows와 macOS 14/15는 미확인(아래 참고) |
 | Nikon Coolscan LS-30, LS-2000 (SCSI) | `coolscan3` | Complete(LS-30), Good(LS-2000) | SCSI 호스트 어댑터 필요 |
@@ -65,6 +66,44 @@ Mac에서는 `system_profiler SPUSBDataType`, Windows에서는 장치 관리자�
   ID를 공유하므로, 모델 번호가 `pieusb.conf`에 있어야만 사용할 수 있습니다.
 - `epson2`는 Epson 스캐너를 일본 모델명으로 인식합니다. `scanimage -L`은 Perfection V800/V850을
   `GT-X980`, V700/V750을 `GT-X900`으로 표시합니다. 같은 스캐너입니다.
+
+## Epson Perfection V500 Photo
+
+V500 Photo는 USB에서 일반 ESC/I를 쓰지 않아 기본 `epson2`로는 열 수 없습니다. SANE이 안내하는
+방법은 `epkowa` 백엔드와 Epson의 `iscan-plugin-gt-x770`인데, 이 플러그인은 i386·amd64 Linux용만
+있습니다. 패치된 SANE은 대신 Epson 자체 드라이버에 이미 들어 있는 인터프리터를 불러옵니다. 이 기종
+지원은 Manuel de Prada가 기여했고, 본인의 V500 Photo로 macOS에서 확인했습니다.
+
+- macOS에서는 `mac26` 설치본이 필요합니다. Windows에서는 V500용 Epson EPSON Scan 드라이버가
+  필요합니다(Epson 지원 사이트의 3.7.7.0으로 분석했습니다). 이 드라이버가 64비트 인터프리터
+  `esxuin7c.dll`과 펌웨어 `esfw7c.bin`을 `C:\Windows\System32`에 설치하고, 패치된 `epson2`가 둘을
+  거기서 불러옵니다. 경로는 `EPSON2_INTERPRETER`와 `EPSON2_FIRMWARE`로 바꿀 수 있습니다. 전원을 켠
+  뒤 스캐너가 펌웨어를 올리지 않았으면 백엔드가 Epson 드라이버와 같은 방식으로 올립니다. 플러그인
+  설치 프로그램은 V500의 드라이버를 바꾸지 않고, Epson이 설치한 드라이버를 통해 스캐너에 닿습니다.
+  Windows 경로는 Epson 드라이버의 절차를 그대로 따르지만 아직 실기로 확인하지 못했습니다.
+- Mac에서는 Epson 스캐너 드라이버(Epson 웹사이트의 V500용 ICA 드라이버, VueScan도 요구하는 것)를
+  설치하세요. 패치된 `epson2`가 `/Library/Image Capture/Devices/EPSON Scanner.app`에서
+  `Interpreter 7C`를 불러옵니다. 이 파일은 Epson의 것이며 이 저장소나 설치본에 들어 있지 않습니다.
+  경로는 `EPSON2_INTERPRETER`로 바꿀 수 있습니다.
+- `scanimage -L`은 이 스캐너를 `GT-X770`으로 표시합니다. 패치가 USB ID를 백엔드 목록에 더하므로 기본
+  `epson2.conf`로 충분합니다.
+- 투과 영역은 68.58 x 236.98 mm입니다. 이 영역을 벗어나는 위치와 크기는 `Invalid argument`로
+  거절됩니다.
+- 스캐너는 200, 400, 800, 1600, 6400 dpi와 8·16비트를 보고합니다. `Negative Film`에서는 스캐너가
+  오렌지 마스크를 보정하고 이미지를 반전하지 않습니다.
+- 적외선 패스는 800, 1600, 3200 dpi에서 8·16비트 회색조로 읽힙니다. 3200 dpi에서는 줄 방향이
+  인치당 2400줄이라 픽셀이 정사각형이 아닙니다. 모드가 `Infrared`인 동안 `scanimage -A`는 이 세
+  해상도만 보여 줍니다. 컬러 스캔이 다른 해상도(예: 6400 dpi)이면 플러그인은 그보다 낮은 가장 가까운
+  해상도로 적외선을 읽고 컬러 스캔의 픽셀 크기로 재샘플링한 뒤 스캔 경고로 알립니다.
+- 적외선 패스는 컬러 패스와 몇 픽셀 어긋나고, 그 양은 스캔마다 다릅니다. 플러그인은 적외선 패스마다
+  먼지로 어긋남을 잽니다(적외선 먼지 지도와 컬러 이미지의 어두운 점을 프레임을 따라 8구간에서 대조해
+  직선으로 맞춤). 그만큼 적외선을 옮기고 스캔 경고로 알립니다. 잴 만큼 먼지가 없으면 옮기지 않고 그
+  사실을 알립니다.
+- 재샘플링과 이동은 두 플랫폼 모두 V500 Photo에만 적용합니다. 플러그인은 모델명 `GT-X770`으로 이
+  기종을 알아봅니다. V700/V750/V800/V850의 적외선 패스는 이전과 같이 컬러 스캔 해상도로 한 번 읽고
+  손대지 않은 채 넘깁니다.
+- 스캔 전에 VueScan, 이미지 캡처, EPSON Scan을 닫으세요. 모두 스캐너를 독점합니다. 스캔을 중단하면
+  전원을 다시 켤 때까지 스캐너가 응답하지 않을 수 있습니다.
 
 ## Nikon Coolscan
 
@@ -110,6 +149,7 @@ SCSI 장치로 다루므로, 장치 이름은 USB가 아니라 `coolscan3:scsi:.
 | OpticFilm 8200i 신형 `07b3:1825` | 사용 불가 | SANE의 GL128 코드에 아직 적외선 패스가 없음 | 없음 |
 | OpticFilm 8100 V2, 8300i, 9000i | 사용 불가 | SANE 백엔드가 없음 | 없음 |
 | `mac26` 설치본의 Epson V700/V750/V800/V850 | `scanimage -A`가 적외선 모드를 보고하면 사용 가능 | 패치된 `epson2`의 `Infrared` 모드 별도 패스 | 있음 |
+| `mac26` 설치본 또는 Windows에서 Epson 자체 드라이버를 설치한 Epson V500 Photo | 사용 가능 | Epson 인터프리터를 거친 `Infrared` 모드 별도 패스. 800, 1600, 3200 x 2400 dpi로 읽어 컬러 스캔 크기로 재샘플링 | 있음 |
 | 기본 `epson2`의 Epson V700/V750/V800/V850 | 사용 불가 | 기본 빌드는 `SANE_FRAME_IR`이 빠진 채 컴파일됨 | 없음 |
 | `--infrared`를 제공하는 Nikon `coolscan3` | `scanimage` 경로에서는 사용 불가 | `coolscan3`는 `SANE_FRAME_RGBI` 한 프레임을 반환하지만 `scanimage` 1.4는 이를 RGB와 IR TIFF로 분리하지 못함 | 없음 |
 | `--clean-image`만 제공하는 Reflecta/PIE | IR 채널로는 사용 불가 | 먼지 제거가 백엔드 안에서 끝남 | 없음 |

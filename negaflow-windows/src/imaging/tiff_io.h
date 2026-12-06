@@ -117,6 +117,16 @@ struct ScannedTiffMetadata {
                                   int height,
                                   const std::filesystem::path& path);
 
+/// 16-bit 회색조를 TIFF 로 쓴다. 성공하면 true.
+///
+/// `writeRGB16TIFF` 와 같은 규약(무압축, ICC 없음, 임시 이름 뒤 rename)이고
+/// PHOTOMETRIC_MINISBLACK / SAMPLESPERPIXEL 1 만 다르다. IR 채널을 본 스캔 격자에
+/// 맞춰 다시 쓸 때 쓴다(imaging/infrared_regrid).
+[[nodiscard]] bool writeGray16TIFF(std::span<const std::uint16_t> pixels,
+                                   int width,
+                                   int height,
+                                   const std::filesystem::path& path);
+
 /// 픽셀 크기만 읽는다. **실패는 예외가 아니라 (0, 0) 이다.**
 ///
 /// IR 패스 결과가 읽히는지 보는 용도이며, 호출자가 (0,0) 을 보고 IR 을

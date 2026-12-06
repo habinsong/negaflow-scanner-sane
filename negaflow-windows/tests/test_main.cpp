@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "imaging/align.h"
+#include "imaging/infrared_regrid.h"
 #include "imaging/merge.h"
 #include "imaging/tiff_contract.h"
 #include "wire/event.h"
@@ -1075,6 +1076,159 @@ void testArgsBackendSpecific() {
                            AcquisitionPass::Main, std::nullopt);
     CHECK(es.find("--color-correction None") != std::string::npos);
     CHECK(es.find("Gamma=1.0") != std::string::npos);
+}
+
+/// V500 Photo: Color 모드에서도 `--color-correction` 이 비활성이라 capability 재조회가
+/// 그 값을 실으면 scanimage 가 즉시 거절한다. 그 옵션만 빼고 한 번 더 조회한다.
+void testRedumpCanOmitColorCorrection() {
+    using namespace negaflow::sane;
+    const auto join = [](const std::vector<std::string>& v) {
+        std::string out;
+        for (const auto& item : v) {
+            if (!out.empty()) out += ' ';
+            out += item;
+        }
+        return out;
+    };
+    const char* dump =
+        "    --source Flatbed|Transparency Unit [Flatbed]\n"
+        "    --mode Lineart|Gray|Color [Lineart]\n    --depth 8|16 [inactive]\n"
+        "    --color-correction None|User defined [inactive]\n"
+        "    --gamma-correction Default|User defined (Gamma=1.0) [Default]\n";
+    const char* dev = "epson2:libusb:001:0130";
+
+    const auto withCC = capabilityRedumpArguments(OptionDump{dump}, dev);
+    CHECK(withCC.has_value());
+    CHECK(join(*withCC) ==
+          std::string("-A -d epson2:libusb:001:0130 --source Transparency Unit --mode Color "
+                      "--color-correction None --gamma-correction User defined (Gamma=1.0)"));
+
+    const auto withoutCC = capabilityRedumpArguments(OptionDump{dump}, dev, false);
+    CHECK(withoutCC.has_value());
+    CHECK(join(*withoutCC) ==
+          std::string("-A -d epson2:libusb:001:0130 --source Transparency Unit --mode Color "
+                      "--gamma-correction User defined (Gamma=1.0)"));
+
+    CHECK(negaflow::process::isInactiveOptionError(
+        "scanimage: attempted to set inactive option color-correction"));
+    CHECK(negaflow::process::isInactiveOptionError(
+        "scanimage: Attempted to set inactive option gamma-correction"));
+    CHECK(!negaflow::process::isInactiveOptionError("scanimage: open of device failed"));
+    // 낡은 주소 오류와 섞이지 않는다. 복구 경로가 다르다.
+    CHECK(!negaflow::process::isStaleDeviceError(
+        "scanimage: attempted to set inactive option color-correction"));
+}
+
+/// V500 Photo 의 IR 패스: 그 모드가 받는 해상도로 읽을 때 `--resolution` 만 바뀐다.
+void testArgsResolutionOverrideOnlyChangesResolution() {
+    using namespace negaflow::sane;
+    const auto o = makeOpts("sane-genesys:libusb:1:2", 3600, BitDepth::Sixteen,
+                            FilmType::ColorNegative, ScanArea{0.0, 0.0, 36.0, 24.0}, true);
+    const OptionDump od{kGenesysDump};
+    const auto m = resolveMedia(od, o, "film scanner");
+    const auto plain = makeScanimageArgs("genesys:libusb:001:002", o, m, AcquisitionPass::Infrared);
+    const auto overridden =
+        makeScanimageArgs("genesys:libusb:001:002", o, m, AcquisitionPass::Infrared, std::nullopt, 1800);
+    CHECK_EQ(plain.size(), overridden.size());
+    int differing = 0;
+    for (std::size_t i = 0; i < plain.size() && i < overridden.size(); ++i) {
+        if (plain[i] != overridden[i]) {
+            ++differing;
+            CHECK(plain[i] == "3600");
+            CHECK(overridden[i] == "1800");
+            CHECK(i > 0 && overridden[i - 1] == "--resolution");
+        }
+    }
+    CHECK_EQ(differing, 1);
+}
+
+/// 재격자화 대상은 모델로 가른다. V700~V850 은 들어오지 않는다.
+void testInfraredRegridTargetsOnlyTheV500() {
+    using namespace negaflow::imaging;
+    CHECK(needsInfraredRegrid("GT-X770"));
+    CHECK(needsInfraredRegrid("Perfection V500 Photo"));
+    CHECK(!needsInfraredRegrid("GT-X900"));
+    CHECK(!needsInfraredRegrid("GT-X980"));
+    CHECK(!needsInfraredRegrid("Perfection V750 Photo"));
+    CHECK(!needsInfraredRegrid("Perfection V850 Pro"));
+    CHECK(!needsInfraredRegrid(""));
+
+    const std::vector<int> modes{800, 1600, 3200};
+    CHECK(infraredFallbackDPI(6400, modes) == std::optional<int>(3200));
+    CHECK(!infraredFallbackDPI(1600, modes).has_value());
+    CHECK(infraredFallbackDPI(400, modes) == std::optional<int>(800));
+    CHECK(!infraredFallbackDPI(2400, std::vector<int>{}).has_value());
+
+    CHECK_EQ(registrationAnalysisFactor(4600, 3000), 1);
+    CHECK_EQ(registrationAnalysisFactor(4601, 3000), 2);
+    CHECK_EQ(registrationAnalysisFactor(15000, 10000), 4);
+}
+
+/// 먼지 정렬: 알려진 어긋남을 넣은 합성 이미지에서 그 양을 되찾는다.
+/// 대응 원본: SANEBackendInfraredRegistrationTests.testEstimatesShiftBetweenColorAndInfraredDust
+void testInfraredRegistrationRecoversShift() {
+    using namespace negaflow::imaging;
+    const int cw = 480, ch = 360, dy = 10, dx = 6;
+    std::uint64_t state = 7;
+    const auto next = [&]() {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<int>((state >> 33) % 600);
+    };
+    GrayImage color{std::vector<float>(static_cast<std::size_t>(cw) * ch), cw, ch};
+    GrayImage ir{std::vector<float>(static_cast<std::size_t>(cw / 2) * (ch / 2)), cw / 2, ch / 2};
+    for (auto& v : color.pixels) v = static_cast<float>(40000 + next() - 300);
+    for (auto& v : ir.pixels) v = static_cast<float>(52000 + next() - 300);
+    const auto disk = [](GrayImage& img, int cx, int cy, int r, float value) {
+        for (int y = cy - r; y <= cy + r; ++y) {
+            for (int x = cx - r; x <= cx + r; ++x) {
+                if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > r * r) continue;
+                img.pixels[static_cast<std::size_t>(y) * img.width + x] = value;
+            }
+        }
+    };
+    for (int i = 0; i < 60; ++i) {
+        const int x = 20 + next() % 420;
+        const int y = 20 + next() % 300;
+        disk(color, x, y, 4, 15000.0f);
+        disk(ir, (x + dx) / 2, (y + dy) / 2, 2, 22000.0f);
+    }
+    const auto registration = estimateInfraredRegistration(color, 1, ir, 30);
+    CHECK(registration.has_value());
+    if (registration) {
+        const auto [my, mx] = registration->shift(ch / 2.0);
+        CHECK(std::fabs(my - dy) <= 2.0);
+        CHECK(std::fabs(mx - dx) <= 2.0);
+        CHECK(std::fabs(registration->dyPerRow * ch) <= 3.0);
+    }
+
+    // 먼지가 없으면 정렬하지 않는다.
+    GrayImage flat{std::vector<float>(static_cast<std::size_t>(cw) * ch, 40000.0f), cw, ch};
+    GrayImage flatIR{std::vector<float>(static_cast<std::size_t>(cw / 2) * (ch / 2), 52000.0f), cw / 2, ch / 2};
+    CHECK(!estimateInfraredRegistration(flat, 1, flatIR).has_value());
+}
+
+/// 재샘플링: 크기를 맞추고, 이동이 있으면 비는 가장자리를 흰색으로 채운다.
+void testInfraredResampleGeometry() {
+    using namespace negaflow::imaging;
+    GrayImage ir{{1000.0f, 2000.0f, 3000.0f, 4000.0f}, 2, 2};
+    const auto same = resampleInfrared(ir, 2, 2, std::nullopt);
+    CHECK(same == std::vector<std::uint16_t>({1000, 2000, 3000, 4000}));
+
+    const auto doubled = resampleInfrared(ir, 4, 4, std::nullopt);
+    CHECK_EQ(doubled.size(), static_cast<std::size_t>(16));
+    CHECK_EQ(static_cast<int>(doubled[0]), 1000);   // 모서리는 가장자리 복제
+    CHECK_EQ(static_cast<int>(doubled[15]), 4000);
+    CHECK(doubled[5] > 1000 && doubled[5] < 4000);   // 안쪽은 보간
+
+    // IR 내용이 컬러보다 한 행 아래에 있다 → 한 행 위로 옮기면 맨 아래 행이 빈다.
+    GrayImage rows{{100, 100, 200, 200, 300, 300, 400, 400}, 2, 4};
+    const auto shifted = resampleInfrared(rows, 2, 4, InfraredRegistration{1, 0, 0, 0});
+    CHECK_EQ(static_cast<int>(shifted[0]), 200);
+    CHECK_EQ(static_cast<int>(shifted[2]), 300);
+    CHECK_EQ(static_cast<int>(shifted[4]), 400);
+    // 마지막 행의 중심(3.5)은 원본 4.5 에서 온다 — 그림 밖이라 흰색이다.
+    CHECK_EQ(static_cast<int>(shifted[6]), 65535);
 }
 
 void testArgsBrightnessOverride() {
@@ -2432,6 +2586,32 @@ std::filesystem::path scratchPath(const char* name) {
     return std::filesystem::temp_directory_path() / name;
 }
 
+void testTiffWriteGray16RoundTrip() {
+    using namespace negaflow::imaging;
+    const int w = 4, h = 2;
+    const std::vector<std::uint16_t> pixels{0, 1, 32768, 65535, 256, 4096, 30000, 65534};
+    const auto path = scratchPath("negaflow_gray16.tif");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(tiffio::writeGray16TIFF(pixels, w, h, path));
+    const auto tags = tiffio::readTags(path);
+    CHECK(tags.has_value());
+    if (tags) {
+        CHECK_EQ(static_cast<int>(tags->bitsPerSample), 16);
+        CHECK_EQ(static_cast<int>(tags->samplesPerPixel), 1);
+    }
+    const auto bitmap = tiffio::loadScannerTIFF(path);
+    CHECK(bitmap.has_value());
+    if (bitmap) {
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            CHECK_EQ(static_cast<int>(std::lround(bitmap->pixels[i * 4] * 65535.0f)),
+                     static_cast<int>(pixels[i]));
+        }
+    }
+    CHECK(!tiffio::writeGray16TIFF(pixels, w, h + 1, path));  // 픽셀이 모자라면 거부
+    std::filesystem::remove(path, ec);
+}
+
 void testTiffWriteReadRoundTrip() {
     using namespace negaflow::imaging;
 
@@ -3624,6 +3804,11 @@ int main() {
     testArgsOmitsAbsentOptions();
     testArgsBackendSpecific();
     testArgsBrightnessOverride();
+    testArgsResolutionOverrideOnlyChangesResolution();
+    testInfraredRegridTargetsOnlyTheV500();
+    testInfraredRegistrationRecoversShift();
+    testInfraredResampleGeometry();
+    testRedumpCanOmitColorCorrection();
 
     testQuoteArgument();
     testBuildCommandLine();
@@ -3706,6 +3891,7 @@ int main() {
 
 #ifdef NEGAFLOW_HAVE_LIBTIFF
     testTiffWriteReadRoundTrip();
+    testTiffWriteGray16RoundTrip();
     testTiffValidatedScannedTIFF();
     testTiffMissingAndBrokenFiles();
     testTiffWriteRejectsBadInput();

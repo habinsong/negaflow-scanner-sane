@@ -22,6 +22,7 @@ SANE 1.4.0 上加上 [`sane-runtime/SOURCES.md`](../../negaflow-mac/sane-runtime
 | Plustek OpticFilm 9000i Ai，USB `07b3:182f` | 无 | Unsupported | 不作为可用设备处理 |
 | Plustek OpticFilm 120、120 Pro、135、135i | 无 | Unsupported | 不作为可用设备处理 |
 | Epson Perfection V700/V750（GT-X900）、V800/V850（GT-X980） | `epson2` | Good | 若设备报告则使用透射源和可定位平板区域 |
+| Epson Perfection V500 Photo（GT-X770，USB `04b8:0130`） | `epson2`，仅限打过补丁的 SANE | macOS 由贡献者在实机上确认：平板、透射、16 位、红外。Windows 尚未实机确认 | 需要 Epson 自带驱动（Mac 为 ICA，Windows 为 EPSON Scan），见下文 |
 | Nikon Coolscan LS-40 ED、LS-50 ED、LS-5000 ED（USB） | `coolscan3`、`coolscan2` | Complete（LS-40）、Minimal（LS-50）、Untested（LS-5000） | 带有下述限制的专用胶片扫描仪路径，未经实机验证 |
 | Nikon Coolscan LS-4000 ED、LS-8000 ED（IEEE 1394 / FireWire） | 经 SBP-2 的 `coolscan3`、`coolscan2` | 在 Linux 上为 Good | macOS 26 上不可用，Windows 与 macOS 14/15 未验证（见下文） |
 | Nikon Coolscan LS-30、LS-2000（SCSI） | `coolscan3` | Complete（LS-30）、Good（LS-2000） | 需要 SCSI 主机适配器 |
@@ -61,6 +62,39 @@ SE 和 Ai 是随机附带的 SilverFast 版本名称，并不代表硬件。旧�
   只有型号编号列在 `pieusb.conf` 中的设备才可用。
 - `epson2` 按爱普生的日本型号识别设备。`scanimage -L` 会把 Perfection V800/V850 显示为
   `GT-X980`，把 V700/V750 显示为 `GT-X900`。那是同一台扫描仪。
+
+## Epson Perfection V500 Photo
+
+V500 Photo 在 USB 上不使用普通的 ESC/I，所以标准 `epson2` 打不开它。SANE 给出的方法是 `epkowa` 后端
+加 Epson 的 `iscan-plugin-gt-x770`，而这个插件只有 i386 和 amd64 的 Linux 版。打过补丁的 SANE 改为载入
+Epson 自带驱动里已有的解释器。对这台机型的支持由 Manuel de Prada 贡献，他用自己的 V500 Photo 在 macOS
+上做了确认。
+
+- macOS 需要 `mac26` 安装包。Windows 需要 Epson 为 V500 提供的 EPSON Scan 驱动（分析时用的是 Epson
+  支持网站上的 3.7.7.0）。该驱动会把 64 位解释器 `esxuin7c.dll` 和固件 `esfw7c.bin` 装到
+  `C:\Windows\System32`，打过补丁的 `epson2` 从那里载入这两个文件。路径可以用 `EPSON2_INTERPRETER`
+  和 `EPSON2_FIRMWARE` 改写。如果扫描仪开机后还没有载入固件，后端会按 Epson 驱动的同样步骤上传。插件
+  安装程序不会替换 V500 的驱动，而是通过 Epson 安装的驱动访问扫描仪。Windows 这条路径逐步照搬了 Epson
+  驱动的流程，但还没有在实机上确认。
+- 在 Mac 上请安装 Epson 的扫描仪驱动（Epson 网站上 V500 的 ICA 驱动，VueScan 也要求安装）。打过补丁的
+  `epson2` 从 `/Library/Image Capture/Devices/EPSON Scanner.app` 载入 `Interpreter 7C`。这个文件属于
+  Epson，不在本仓库或安装包里。路径可以用 `EPSON2_INTERPRETER` 改写。
+- `scanimage -L` 把这台扫描仪显示为 `GT-X770`。补丁已把 USB ID 加进后端列表，所以默认的
+  `epson2.conf` 就够了。
+- 透射区域为 68.58 x 236.98 mm。超出该区域的位置和尺寸会被以 `Invalid argument` 拒绝。
+- 扫描仪报告 200、400、800、1600 和 6400 dpi，8 位或 16 位。在 `Negative Film` 下扫描仪会补偿橙色
+  片基，且不反转图像。
+- 红外扫描在 800、1600 或 3200 dpi 下以 8 位或 16 位灰度读取。3200 dpi 时纵向为每英寸 2400 行，因此
+  像素不是正方形。模式为 `Infrared` 时，`scanimage -A` 只列出这三种分辨率。如果彩色扫描用的是别的分辨率
+  （例如 6400 dpi），插件会用比它低的最接近分辨率读取红外，再重采样到彩色扫描的像素尺寸，并在扫描警告里
+  说明。
+- 红外扫描与彩色扫描相差几个像素，且每次扫描都不同。每次红外扫描后，插件会用灰尘测出偏移（沿画幅分
+  8 段，把红外灰尘图与彩色图像中的暗点对照，再用直线拟合），按此移动红外，并在扫描警告里说明。灰尘不够
+  测量时不移动，并说明这一点。
+- 重采样和移动在两个平台上都只用于 V500 Photo。插件按型号名 `GT-X770` 识别它。V700/V750/V800/V850
+  的红外扫描仍和以前一样，以彩色扫描的分辨率读取一次，原样交出。
+- 扫描前请关闭 VueScan、图像捕捉和 EPSON Scan，它们都会独占扫描仪。中途中止扫描后，扫描仪可能要重新
+  开关电源才会响应。
 
 ## Nikon Coolscan
 
@@ -103,6 +137,7 @@ LS-4000 ED 和 LS-8000 ED 只有 IEEE 1394（FireWire）接口。SANE 通过 SBP
 | OpticFilm 8200i 新版 `07b3:1825` | 不可用 | SANE 的 GL128 代码尚无红外扫描 | 无 |
 | OpticFilm 8100 V2、8300i、9000i | 不可用 | 没有 SANE 后端 | 无 |
 | 使用 `mac26` 安装包的 Epson V700/V750/V800/V850 | `scanimage -A` 报告红外模式时可用 | 打过补丁的 `epson2` 以 `Infrared` 模式单独扫描一遍 | 有 |
+| 使用 `mac26` 安装包或在 Windows 上装好 Epson 自带驱动的 Epson V500 Photo | 可用 | 经 Epson 解释器以 `Infrared` 模式单独扫描一遍，按 800、1600 或 3200 x 2400 dpi 读取，再重采样到彩色扫描的尺寸 | 有 |
 | 使用标准 `epson2` 的 Epson V700/V750/V800/V850 | 不可用 | 标准构建把 `SANE_FRAME_IR` 编译在外 | 无 |
 | 提供 `--infrared` 的 Nikon `coolscan3` | `scanimage` 路径不可用 | `coolscan3` 返回单个 `SANE_FRAME_RGBI`，但 `scanimage` 1.4 无法将其拆分为 RGB 与 IR TIFF | 无 |
 | 只提供 `--clean-image` 的 Reflecta/PIE | 不作为 IR 通道使用 | 除尘在后端内部完成 | 无 |

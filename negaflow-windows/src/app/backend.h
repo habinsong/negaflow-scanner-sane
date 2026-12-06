@@ -196,7 +196,13 @@ private:
         double staleRetryProgress,
         double progressLow,
         double progressHigh,
-        const ProgressCallback& progress);
+        const ProgressCallback& progress,
+        std::optional<int> resolutionOverride = std::nullopt);
+
+    /// V500 Photo 처럼 IR 모드가 본 스캔 해상도를 받지 않는 장치에서 IR 패스에 쓸 해상도.
+    /// nullopt 면 본 스캔과 같은 해상도. 대응 원본: `SANEBackend.infraredResolutionOverride`
+    [[nodiscard]] std::optional<int> infraredResolutionOverride(const sane::ScanOptions& options,
+                                                                const ResolvedMedia& resolved);
 
     [[nodiscard]] sane::ValidationResult resolveDeviceAddress(const sane::ScanOptions& options,
                                                               const ResolvedMedia& resolved,

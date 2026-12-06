@@ -150,6 +150,10 @@ bool isStaleDeviceError(std::string_view stderrText) {
            contains(s, "device i/o");
 }
 
+bool isInactiveOptionError(std::string_view stderrText) {
+    return contains(toLower(stderrText), "attempted to set inactive option");
+}
+
 bool containsInexactOptionWarning(std::string_view stderrText) {
     // scanimage 는 요청값을 장치 표현으로 옮길 때 `rounded value of <opt> from <a> to <b>`
     // 를 남긴다. SANE 은 값을 고정소수점(1/65536)으로 들고 있어 mm 요청은 대개 정확히

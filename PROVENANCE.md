@@ -1,6 +1,6 @@
 # Code and distribution provenance
 
-Last updated: 2026-11-03
+Last updated: 2026-12-06
 
 This file records the source and release boundary of `negaflow-scanner-sane`.
 It is an auditable project record, not a legal opinion.
@@ -20,10 +20,17 @@ documented command output. The standard installer asks Homebrew for stock
 formula that downloads SANE 1.4.0 and applies the upstream `coolscan2`/`coolscan3`
 word-list allocation fix before building SANE as a separate keg.
 
-That formula also applies a patch to `epson2` for the Epson Perfection V500 Photo. The patch loads
-Epson's own interpreter library from the Epson ICA driver that the user has installed, through the
-library's exported `INTInit`, `INTRead`, `INTWrite` and `INTClose` functions. The library is never
-copied into this repository, the plug-in, or the installers.
+That formula also applies a patch to `epson2` for the Epson Perfection V500 Photo, contributed by
+Manuel de Prada. The patch loads Epson's own interpreter library from the Epson ICA driver that the
+user has installed, through the library's exported `INTInit`, `INTRead`, `INTWrite` and `INTClose`
+functions. The Windows runtime carries the same change as `016-epson2-v500-interpreter.patch`; there
+it loads the interpreter `esxuin7c.dll` and the firmware `esfw7c.bin` that Epson's EPSON Scan driver
+installs in the user's `System32`. Neither the interpreter nor the firmware is ever copied into this
+repository, the plug-in, the installers or the corresponding-source archives. They are read only at
+run time, only for USB ID `04b8:0130`, from the copy the user installed with Epson's driver. The
+patched backend builds and runs without them for every other scanner. The interface facts the patch
+relies on (exported function names, callback arguments, the firmware upload sequence) were read from
+the Epson driver files for interoperability; no Epson code is reproduced.
 
 SANE option names, device identifiers, USB identifiers, and values returned by
 `scanimage -L` or `scanimage -A` are interoperability facts. The plug-in keeps
@@ -45,8 +52,8 @@ in the tree is there a vendored native dependency, a vendored SANE tree, or a
 prebuilt SANE binary. Release verification rejects those additions. The patches
 embedded in the Homebrew formula are GPL-2.0-or-later and are distributed as
 source with the plug-in: coolscan2/coolscan3 word-list, epson2 scan-height and
-infrared frame, the genesys OpticFilm host-side Gray fixes, and the upstream genesys
-OpticFilm commits made after 1.4.0.
+infrared frame, the epson2 Perfection V500 Photo interpreter loader, the genesys OpticFilm
+host-side Gray fixes, and the upstream genesys OpticFilm commits made after 1.4.0.
 
 ## SANE and negaflow boundary
 
@@ -72,7 +79,7 @@ build it on the user's machine, so the plug-in distribution contains GPL
 binaries and must carry the corresponding source.
 
 - Recipe and patches: [`sane-runtime/`](negaflow-mac/sane-runtime/),
-  `PKGBUILD`, fifteen patches, and `SOURCES.md` describing each one
+  `PKGBUILD`, sixteen patches, and `SOURCES.md` describing each one
 - The pinned tarball hash plus that recipe reproduces the exact runtime
 
 The chain stays process-separated at every link:
