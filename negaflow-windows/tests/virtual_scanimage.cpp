@@ -25,6 +25,9 @@
 // bigout      1 MiB 넘는 stdout+stderr → 파이프 교착 재현
 // epson       Epson 평판(GT-X980 = V800/V850). 소스가 셋이고 TPU8x10 이 있다
 // epson-tpu   TPU8x10 이 없는 Epson 평판(GT-X700 = 4870). 투과 소스가 하나뿐
+// epson-v500  Epson Perfection V500 Photo(GT-X770). 016 패치의 인터프리터 경로를 흉내낸다:
+//             Color 에서도 `--color-correction` 이 비활성이고, Infrared 모드는 800/1600/3200 dpi
+//             만 받으며 3200 의 IR 은 본 스캔보다 작게 나온다
 // of-7200     OpticFilm 7200   해상도 7200/3600/1800/900, 36x25,  IR 없음
 // of-7300     OpticFilm 7300   해상도 7200/3600/1800/900, 36x24,  IR 없음
 // of-7500i    OpticFilm 7500i  해상도 7200/3600/1800/900, 36x24,  IR 있음
@@ -337,7 +340,7 @@ constexpr const char* kEpsonDeviceName = "epson2:usbscan:091";
 
 /// 이 기기가 TPU8x10 까지 내는가.
 [[nodiscard]] bool epsonHasEightByTen(const std::string& scenario) {
-    return scenario != "epson-tpu";
+    return scenario != "epson-tpu" && scenario != "epson-v500";
 }
 
 /// 기기가 **스스로 말하는** 이름.
@@ -354,6 +357,7 @@ constexpr const char* kEpsonDeviceName = "epson2:usbscan:091";
 /// V800 이 아니다. 맥도 같으므로 여기서 고치지 않는다 — 고치려면 양쪽을 같이
 /// 고쳐야 하고, 그것은 제품 결정이다.
 [[nodiscard]] const char* epsonModel(const std::string& scenario) {
+    if (scenario == "epson-v500") return "GT-X770";
     return epsonHasEightByTen(scenario) ? "GT-X980" : "GT-X700";
 }
 
@@ -382,7 +386,7 @@ constexpr const char* kEpsonDeviceName = "epson2:usbscan:091";
 }
 
 [[nodiscard]] std::string epsonOptionDump(bool hasEightByTen, const std::string& requestedSource,
-                                         const std::string& requestedMode) {
+                                         const std::string& requestedMode, bool v500 = false) {
     const std::string source = requestedSource.empty() ? "Flatbed" : requestedSource;
     const std::string sourceList =
         hasEightByTen ? "Flatbed|Transparency Unit|TPU8x10" : "Flatbed|Transparency Unit";
@@ -411,9 +415,16 @@ constexpr const char* kEpsonDeviceName = "epson2:usbscan:091";
     dump += "    --sharpness -2..2 (in steps of 1) [0]\n";
     dump += "    --gamma-correction Default|User defined|High density printing|"
             "Low density printing|High contrast printing [Default]\n";
-    dump += "    --color-correction None|Built in CCT profile|User defined CCT profile [None]\n";
-    dump += "    --resolution 50|75|100|150|200|300|400|600|800|1200|1600|2400|3200|4800|"
-            "6400dpi [50]\n";
+    dump += std::string("    --color-correction None|Built in CCT profile|User defined CCT profile [") +
+            (v500 ? "inactive" : "None") + "]\n";
+    if (!v500) {
+        dump += "    --resolution 50|75|100|150|200|300|400|600|800|1200|1600|2400|3200|4800|"
+                "6400dpi [50]\n";
+    } else if (mode == "Infrared") {
+        dump += "    --resolution 800|1600|3200dpi [800]\n";
+    } else {
+        dump += "    --resolution 200|400|800|1600|6400dpi [200]\n";
+    }
     dump += "    --threshold 0..255 (in steps of 1) [inactive]\n";
     dump += "  Advanced:\n";
     dump += "    --mirror[=(yes|no)] [no]\n";
@@ -538,9 +549,15 @@ int main(int argc, char** argv) {
         }
         const std::string mode = valueOf("--mode");
         if (epson) {
+            // V500 은 Color 에서도 color-correction 이 비활성이라 값을 주면 즉시 거절한다.
+            if (scenario == "epson-v500" && has("--color-correction")) {
+                err("scanimage: attempted to set inactive option color-correction\n");
+                return 1;
+            }
             // 소스를 준 덤프와 안 준 덤프가 달라야 한다. 어댑터가 소스를
             // 적용해 다시 읽지 않으면 TPU 한계를 평판 한계로 착각한다.
-            out(epsonOptionDump(epsonHasEightByTen(scenario), valueOf("--source"), mode));
+            out(epsonOptionDump(epsonHasEightByTen(scenario), valueOf("--source"), mode,
+                                scenario == "epson-v500"));
             return 0;
         }
         if (opticFilm != nullptr) {
@@ -605,7 +622,20 @@ int main(int argc, char** argv) {
         err("scanimage: rounded value of br-y from 24.5 to 24.4788\n");
     }
 
-    const std::vector<unsigned char> tiff = makeTiff(70, 50, samples, bits);
+    int width = 70;
+    int height = 50;
+    if (scenario == "epson-v500" && infraredPass) {
+        // 인터프리터는 IR 을 800/1600/3200 에서만 읽는다. 그 밖이면 백엔드가 거절한다.
+        const std::string dpi = valueOf("--resolution");
+        if (dpi != "800" && dpi != "1600" && dpi != "3200") {
+            err("scanimage: sane_start: Invalid argument\n");
+            return 1;
+        }
+        // 6400 dpi 본 스캔 기준으로 3200 dpi IR 은 가로 절반, 세로는 2400 lpi 라 3/8 이다.
+        width = 35;
+        height = 19;
+    }
+    const std::vector<unsigned char> tiff = makeTiff(width, height, samples, bits);
     out(std::string(reinterpret_cast<const char*>(tiff.data()), tiff.size()));
     return 0;
 }

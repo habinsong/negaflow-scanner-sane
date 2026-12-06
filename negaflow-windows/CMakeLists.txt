@@ -317,6 +317,15 @@ if(WIN32 AND TIFF_FOUND AND NEGAFLOW_HAVE_RAPIDJSON)
             -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/epson-smoke-$<CONFIG>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/epson-smoke.cmake)
 
+    # V500 Photo(GT-X770)는 Epson 인터프리터를 거쳐 색 보정이 비활성이고 IR 해상도가
+    # 800/1600/3200 으로 묶인다. 그 기종에만 붙은 재조회·해상도 대체·재격자화를 끝까지 돌린다.
+    add_test(NAME epson_v500_smoke
+        COMMAND ${CMAKE_COMMAND}
+            -DPLUGIN=$<TARGET_FILE:negaflow-scanner-sane>
+            -DVSCAN=$<TARGET_FILE:virtual_scanimage>
+            -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/epson-v500-smoke-$<CONFIG>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/epson-v500-smoke.cmake)
+
     # OpticFilm 은 8100 한 대만 손에 있다. 모델마다 해상도 목록·스캔 영역·
     # 적외선이 달라서, 그 한 대로는 안 드러나는 것을 여기서 잡는다.
     add_test(NAME opticfilm_matrix
