@@ -60,6 +60,8 @@ SANE の実行ファイルはインストーラに入っています。ほかに
 削除のとき、インストール時に開いた通り道を戻すか一度聞かれます。戻せば Windows は元の
 ドライバーに帰り、飛ばせば通り道は残ります。どちらを選んでも negaflow 本体と写真はそのままです。
 
+削除されるのはインストールしたファイルだけです。プラグインフォルダーに自分で置いたファイルは残ります。
+
 ## スキャナーが見つからないとき
 
 上から順に確かめてください。
@@ -78,6 +80,8 @@ SANE の実行ファイルはインストーラに入っています。ほかに
 
 見つかれば JSON で一覧が返ります。空のときは SANE の段階で見つかっていません。
 エラーが出たときは、その文面が原因です。
+
+`detect` の代わりに `diagnose` を使うと、プラグインのバージョンと使用する `scanimage.exe` が表示されます。不具合を報告するときはこの出力を添えてください。
 
 ## スキャンが途中で止まるとき
 
@@ -100,21 +104,30 @@ SANE の実行ファイルはインストーラに入っています。ほかに
 
 ```powershell
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane\negaflow-windows
+cd negaflow-scanner-sane
 
-cmake --preset x64-release
-cmake --build --preset x64-release
-ctest --preset x64-release --output-on-failure
+cmake -S negaflow-windows -B build -A x64 `
+  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Visual Studio 2022 と CMake 3.28 以降が要ります。
+Visual Studio 2022 以降、CMake 3.25 以降、vcpkg（`VCPKG_ROOT` を設定）が要ります。
 
 インストーラを作るとき:
 
-[v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) の Windows 対応ソースアーカイブをダウンロードし、展開した `source/plugin-dependencies` を指定します。`C:\source\plugin-dependencies` は例です。TIFF・zlib・RapidJSON のソースをインストール済み vcpkg のバージョンと照合します。SANE の原本アーカイブと、同梱 DLL のソースパッケージおよびライセンス全文も収集します。ソースの欠落やバージョンの不一致があるとパッケージングは停止します。MSYS2 で `zstd` が必要です。
+パッケージングには、静的リンクした TIFF・zlib・RapidJSON のソースフォルダーが必要です。[v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) の Windows 対応ソースアーカイブをダウンロードし、展開した `source/plugin-dependencies` を指定します。下の `C:\source\plugin-dependencies` は例です。このソースをインストール済み vcpkg のバージョンと照合します。SANE の原本アーカイブと、同梱 DLL のソースパッケージおよびライセンス全文も収集します。ソースの欠落やバージョンの不一致があるとパッケージングは停止します。MSYS2 で `zstd` が必要です。
 
 ```powershell
-.\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+.\negaflow-windows\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+```
+
+インストール済みのバージョンがそのフォルダーと違うときは、先に新しいフォルダーを作ります。スクリプトは、ビルドで vcpkg が取得した原本とレシピ、以前のフォルダーの NSIS ソースを集めるだけで、何もダウンロードしません。
+
+```powershell
+py -3 .\negaflow-windows\scripts\collect-plugin-sources.py --installed .\build\vcpkg_installed `
+  --previous C:\source\plugin-dependencies --output C:\source\plugin-dependencies-new
 ```
 
 ## 関連ドキュメント

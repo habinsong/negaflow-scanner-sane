@@ -29,9 +29,9 @@ sudo rm -rf /Library/Developer/CommandLineTools
 xcode-select --install
 ```
 
-Eine veraltete Installation behält `git`, eine reine Dateiprüfung hält sie deshalb für vorhanden. Der
-Installer sucht stattdessen das SDK des laufenden macOS und bricht ab, bevor irgendetwas installiert
-wird.
+Eine veraltete Installation behält `git`, deshalb hält eine Dateiprüfung sie für vorhanden. Der Installer
+rät nicht anhand von Dateien: Veraltete Werkzeuge meldet Homebrew selbst während der Installation, und sie
+bricht dort ab.
 
 Homebrew ist keine Voraussetzung. Das Paket enthält den offiziellen signierten Homebrew-Installer und
 führt ihn nur aus, wenn `brew` fehlt. Eine vorhandene Installation wird unverändert genutzt.
@@ -39,6 +39,11 @@ führt ihn nur aus, wenn `brew` fehlt. Eine vorhandene Installation wird unverä
 Die `mac26`-Variante baut SANE 1.4.0 aus den Quellen, das dauert Minuten, und der Fortschrittsbalken
 kann den Build-Fortschritt nicht anzeigen. Die `mac14`-Variante installiert ein vorgebautes Bottle
 und ist schnell fertig.
+
+### Unter Windows
+
+Der Installer schreibt `%TEMP%\negaflow-scanner-sane-install.log` und legt eine Kopie als `install.log`
+im Plug-in-Ordner ab. In einen Ordner mit anderen Dateien installiert er nicht und ändert dort nichts.
 
 ## Kein Scanner gefunden
 
@@ -103,6 +108,16 @@ Eine Meldung ist nur mit macOS-Version, Mac-Modell, `scanimage --version`,
 `brew list --versions sane-backends sane-backends-negaflow`, Scannermodell und der Ausgabe der drei
 Schritte oben verwertbar.
 
+Der Befehl `diagnose`, ausgeführt wie `detect` in Schritt 1, gibt die Version des Plug-ins und den Pfad des
+verwendeten `scanimage` aus.
+
+## Ein Scan wird abgelehnt
+
+| Meldung | Bedeutung | Abhilfe |
+|---|---|---|
+| `다른 스캔이 진행 중이라 스캐너를 열지 않았습니다` | Ein anderer Scan läuft, der Scanner wurde nicht geöffnet | Abwarten oder abbrechen |
+| `요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다` | Die Pixeldaten wären größer als 4 GB, mehr als das TIFF von `scanimage` angeben kann | Auflösung oder Scanbereich verringern |
+
 ## SANE-Konfiguration
 
 Das gepatchte Keg nutzt sein eigenes `etc/sane.d` und ändert die `dll.conf` einer normalen
@@ -111,7 +126,7 @@ negaflow-Plugins deaktiviert hat, und bewahrt Kommentare der Distribution und de
 Reparatur kann manuell ausgeführt werden:
 
 ```bash
-.build/release/negaflow-scanner-sane repair-sane-config
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" repair-sane-config
 ```
 
 Falls noch eine alte `dll.conf.negaflow-backup` vorhanden ist, ersetzt der folgende Befehl die
@@ -119,5 +134,5 @@ gesamte aktuelle Datei durch diese Sicherung. Dabei gehen auch spätere Änderun
 Sie ihn nur, wenn die gezielte Reparatur nicht ausreicht:
 
 ```bash
-.build/release/negaflow-scanner-sane restore-sane
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" restore-sane
 ```

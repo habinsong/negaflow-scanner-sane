@@ -358,6 +358,47 @@ expect("검증된 Epson 의 IR 은 정렬 이동을 하지 않는다" found_ir_r
 
 set(ENV{NEGAFLOW_VSCAN_ARGLOG} "${ARGLOG}")
 
+# --- ⑤b 적외선 패스만 실패 ---------------------------------------------------
+#
+# 호스트가 `NEGAFLOW_ACCEPT_IR_FAILURE=1` 을 주지 않으면 1.1.1 과 같이 스캔 전체가
+# 실패해야 한다(옛 호스트는 `hasInfrared:false` 결과를 받지 않는다). 주면 컬러를
+# 남기고 적용값과 사유로 알린다.
+
+set(ENV{NEGAFLOW_VSCAN_IR_FAIL} "1")
+string(REPLACE "ir-out.tiff" "ir-fail.tiff" ir_fail_request "${ir_request}")
+file(WRITE "${WORKDIR}/ir-fail.json" "${ir_fail_request}")
+
+unset(ENV{NEGAFLOW_ACCEPT_IR_FAILURE})
+execute_process(
+    COMMAND "${PLUGIN}" scan
+    INPUT_FILE "${WORKDIR}/ir-fail.json"
+    OUTPUT_VARIABLE ir_refused_out
+    ERROR_VARIABLE ir_refused_err
+    RESULT_VARIABLE ir_refused_code)
+expect("받겠다고 하지 않은 호스트에는 IR 실패가 스캔 실패다" ir_refused_code EQUAL 1)
+file(GLOB ir_refused_files "${WORKDIR}/ir-fail*.tif*")
+list(LENGTH ir_refused_files ir_refused_count)
+expect("실패한 스캔은 화상 파일을 남기지 않는다" ir_refused_count EQUAL 0)
+
+set(ENV{NEGAFLOW_ACCEPT_IR_FAILURE} "1")
+execute_process(
+    COMMAND "${PLUGIN}" scan
+    INPUT_FILE "${WORKDIR}/ir-fail.json"
+    OUTPUT_VARIABLE ir_kept_out
+    ERROR_VARIABLE ir_kept_err
+    RESULT_VARIABLE ir_kept_code)
+expect("받겠다고 한 호스트에는 컬러 결과를 준다" ir_kept_code EQUAL 0)
+string(FIND "${ir_kept_out}" "\"hasInfrared\":false" found_ir_dropped)
+expect("IR 이 없다고 알린다" found_ir_dropped GREATER -1)
+string(FIND "${ir_kept_out}" "\"infraredFailure\":" found_ir_reason)
+expect("IR 실패 사유를 함께 보낸다" found_ir_reason GREATER -1)
+string(FIND "${ir_kept_out}" "\"infrared\":false" found_ir_applied)
+expect("appliedOptions 의 infrared 도 false 다" found_ir_applied GREATER -1)
+expect("컬러 파일이 남는다" EXISTS "${WORKDIR}/ir-fail.tiff")
+
+unset(ENV{NEGAFLOW_ACCEPT_IR_FAILURE})
+unset(ENV{NEGAFLOW_VSCAN_IR_FAIL})
+
 # --- ⑥ 기기 범위 밖 밝기 -----------------------------------------------------
 #
 # epson2 의 밝기는 B7/B8 명령 레벨에서 -4..3 이다. genesys 는 -100..100 이라

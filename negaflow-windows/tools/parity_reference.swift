@@ -170,6 +170,8 @@ func capsText(_ c: ScannerCapabilities) -> String {
     parts.append("bright=" + rangeText(c.brightnessRange))
     parts.append("contrast=" + rangeText(c.contrastRange))
     parts.append("hwexp=" + rangeText(c.hardwareExposureRange))
+    parts.append("focus=" + rangeText(c.focusRange))
+    parts.append("af=" + String(c.supportsAutofocus))
     parts.append("ox=" + rangeText(c.scanOriginXRange))
     parts.append("oy=" + rangeText(c.scanOriginYRange))
     parts.append("w=" + rangeText(c.scanWidthRange))

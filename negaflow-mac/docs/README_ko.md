@@ -67,6 +67,7 @@ Nikon Coolscan, Epson 적외선 채널, OpticFilm 흑백 스캔과 OpticFilm 820
 | Coolscan 깊이 목록 | upstream `coolscan2`/`coolscan3` 할당 수정 |
 | `epson2` 스캔 높이 | Epson 평판이 보고하는 스캔 높이를 바로잡습니다 |
 | `epson2` 적외선 | `SANE_FRAME_IR` 차단을 풀어 Epson 필름 평판이 적외선 패스를 낼 수 있게 합니다 |
+| `epson2` Perfection V500 Photo | 설치된 ICA 드라이버의 Epson 인터프리터를 읽어 V500 Photo 가 스캔되게 합니다 |
 | OpticFilm Gray | OpticFilm 8100과 7400 v2가 Gray 스캔을 끝까지 마치게 합니다 |
 | OpticFilm upstream 백포트 | 1.4.0 이후 SANE의 `genesys` 작업을 들여옵니다. OpticFilm 8200i SE(`07b3:1825`, GL128)와 7400 v1, 7600i v1 보정입니다 |
 
@@ -99,12 +100,12 @@ brew install sane-backends
 scanimage -L
 ```
 
-그다음 플러그인을 소스에서 빌드하거나 릴리스 ZIP에서 설치합니다.
+그다음 플러그인을 소스에서 빌드합니다. `install.sh` 는 빌드한 뒤 negaflow 플러그인 폴더에 넣습니다.
 
 ```bash
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane
-swift build -c release
+cd negaflow-scanner-sane/negaflow-mac
+./install.sh
 ```
 
 ## 스캐너가 안 보일 때
@@ -120,8 +121,11 @@ swift build -c release
 플러그인이 직접 찾는 과정을 볼 수도 있습니다.
 
 ```bash
-/usr/local/bin/negaflow-scanner-sane detect
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" detect
 ```
+
+`detect` 자리에 `diagnose` 를 쓰면 플러그인 버전과 사용하는 `scanimage` 를 보여 줍니다. 문제를 알릴 때
+이 출력을 함께 적어 주세요.
 
 ## 확인된 장치
 
@@ -136,6 +140,7 @@ swift build -c release
 ## 빌드와 점검
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -147,6 +152,7 @@ swift build -c release
 릴리스와 설치 파일:
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```

@@ -29,6 +29,9 @@ namespace negaflow::process {
 /// 수동 파서로 대체했다(language-decision §8.1) — 백트래킹이 없고 구현 차이가 없다.
 [[nodiscard]] int progressRecordCount(std::string_view text);
 
+/// 오류 문구에 쓸 stderr 에서 진행률 레코드를 뺀다. 레코드가 없으면 그대로 돌려준다.
+[[nodiscard]] std::string withoutProgressRecords(std::string_view text);
+
 /// **마지막** 진행률 값을 0…1 로. 없으면 nullopt.
 ///
 /// 콤마 소수점을 받아들이지만 환경은 `LC_ALL=C` 로 고정하는 것이 정본이다.

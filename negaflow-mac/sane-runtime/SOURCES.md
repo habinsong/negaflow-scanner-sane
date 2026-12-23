@@ -41,6 +41,7 @@ Windows 빌드가 쓰는 SANE 런타임의 출처와 변경 내용을 적는다.
 | `014-coolscan-depth-list.patch` | [sane-backends 9bea1ee2](https://gitlab.com/sane-project/backends/-/commit/9bea1ee256c744098576acee98053e094b4a14a2) | `coolscan2`/`coolscan3` 의 깊이 word list 할당 수정. 맥 formula 에는 1.0.3 부터 있었고 Windows 에만 빠져 있었다 |
 | `015-gl128-libcxx-constexpr-pair.patch` | 이 저장소 | 012 의 `gl128.cpp` 한 줄이 libc++ 의 C++11 모드에서 컴파일되지 않던 것을 고친다. 아래 참조 |
 | `016-epson2-v500-interpreter.patch` | 이 저장소(맥 formula 의 V500 패치를 Windows 로 옮김, 원 기여 Manuel de Prada) | Epson Perfection V500 Photo 를 사용자가 설치한 Epson 드라이버의 인터프리터로 연다. `04b8:0130` 에서만 켜진다. 아래 참조 |
+| `017-usbscan-fail-after-driver-timeout.patch` | 이 저장소 | 005 의 `usbscan.sys` 전송이 드라이버 제한 시간(2분)에 걸리면 그 핸들을 다시 열 때까지 실패시킨다. 그 뒤의 요청은 성공이라 답하면서 데이터 대신 요청 구조체를 돌려주기 때문이다 |
 
 ### 005 — usbscan.sys 백엔드
 
@@ -83,7 +84,8 @@ libusb 로도 보이는 같은 하드웨어는 열거에서 뺀다 — 열 수 �
   `IOCTL_SEND_USB_REQUEST` 를 호출 스레드에서 동기로 끝내므로
   `DeviceIoControl` 자체가 블록하고 `ERROR_IO_PENDING` 이 나오지 않는다
   (5초를 요구한 프로브가 120,015 ms 걸렸다). 마감은 프론트엔드를 자식
-  프로세스로 감시하는 플러그인 쪽에서 지킨다.
+  프로세스로 감시하는 플러그인 쪽에서 지킨다. 그렇게 제한 시간에 걸린 뒤의 핸들은
+  017 이 버린다.
 * **`IOCTL_RESET_PIPE` 를 걸면 안 된다.** `sanei_usb_clear_halt` 와
   `sanei_usb_reset` 을 아무것도 하지 않게 두는 이유가 이것이다. 아래 참조.
 
@@ -277,6 +279,10 @@ creates a new thread in each client process to handle the event." 메인
 `sane_read` 가 끝나기를 기다리고 `sane_cancel` 이 헤드를 홈으로 돌리는 시간이
 그 안에 있다. `kCancelGracePeriod` 를 2,000 ms 에서 15,000 ms 로 올렸다 —
 그 전에 강제 종료로 넘어가면 애써 고친 것이 도로 무의미해진다.
+
+남은 공백 하나: `scanimage` 는 신호 처리기를 `sane_open` 이 끝난 뒤에 건다. 장치를
+여는 동안 온 취소는 기본 동작으로 프로세스를 끝낸다. 획득이 시작되기 전이며, 처리기를
+앞당기려면 `scanimage` 의 구조를 더 고쳐야 해서 두었다.
 
 ### 008 — 스캔 헤드를 세우지 않고 프로세스를 끝내던 것
 
@@ -507,6 +513,22 @@ ICA 드라이버에 든 `Interpreter 7C` 번들이 ESC/I 를 에뮬레이트하�
   가져오는 것을 확인했다
 - V500 실기는 없어 확인하지 못했다. 호출 규약과 펌웨어 절차는 위 드라이버 파일의 내보내기 표와
   디스어셈블리로 읽었다
+
+### 017 — 드라이버 제한 시간에 걸린 뒤의 usbscan 핸들
+
+005 를 만들며 잰 것이다(`005-usbscan-backend.patch` 의 `usbscan_timeout_ms` 주석). 전송이
+드라이버의 2분 제한에 걸리고 나면 `usbscan.sys` 는 계속 성공이라 답하면서 데이터 대신
+입력 구조체를 돌려준다. 그 뒤의 읽기는 모두 보낸 `wValue`(0x8E)였다. 그대로 두면
+레지스터 값과 화상 데이터가 조용히 틀어진다.
+
+제한 시간을 바꿀 수도(`IOCTL_SET_TIMEOUT` 무효), 취소할 수도 없으므로(동기 완료) 증거는
+전송에 걸린 시간뿐이다. 110초 이상 걸린 전송은 실패로 돌리고 그 핸들의 뒤 요청도 모두
+실패시킨다. 핸들을 다시 열면 풀린다. 플러그인은 명령마다 `scanimage` 를 새로 띄우므로 다음
+명령은 새 핸들로 시작한다.
+
+확인한 범위(2026-12-23): 1.4.0 원본에 001~016 을 적용한 `sanei_usb.c` 에 적용되고
+컴파일된다. 제한 시간이 실제로 걸리는 상황은 시험하지 못했고, 런타임 전체를 다시 빌드하지
+않았다.
 
 ## 다시 만드는 법
 

@@ -56,6 +56,18 @@ std::string buildCommandLine(std::string_view executable,
     return out;
 }
 
+std::string stableDeviceKey(std::string_view scannerID) {
+    std::string_view rest = scannerID;
+    for (;;) {
+        const std::size_t colon = rest.rfind(':');
+        if (colon == std::string_view::npos || colon == 0 || colon + 1 == rest.size()) break;
+        const std::string_view tail = rest.substr(colon + 1);
+        if (tail.find_first_not_of("0123456789") != std::string_view::npos) break;
+        rest = rest.substr(0, colon);
+    }
+    return std::string{rest};
+}
+
 bool isSafeDeviceName(std::string_view name) {
     if (name.empty() || name.size() > kMaxDeviceNameLength) return false;
     if (name.front() == '-') return false;  // scanimage 가 옵션으로 읽는다

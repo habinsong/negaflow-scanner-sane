@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <iterator>
 #include <string>
 
 namespace negaflow::process {
@@ -45,6 +46,34 @@ BOOL WINAPI consoleHandler(DWORD type) {
     return WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
 }
 
+/// 다른 스레드가 원본을 닫아도 살아 있는 핸들 사본. 실패하면 nullptr.
+[[nodiscard]] HANDLE duplicate(void* source) {
+    if (source == nullptr) return nullptr;
+    HANDLE copy = nullptr;
+    if (DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(source), GetCurrentProcess(),
+                        &copy, 0, FALSE, DUPLICATE_SAME_ACCESS) == 0) {
+        return nullptr;
+    }
+    return copy;
+}
+
+/// 호스트가 넘긴 이벤트 이름. 우리 접두어와 안전한 글자만 받는다.
+[[nodiscard]] std::wstring cancelEventName() {
+    wchar_t buffer[200]{};
+    const DWORD length = GetEnvironmentVariableW(kCancelEventVariable, buffer,
+                                                 static_cast<DWORD>(std::size(buffer)));
+    if (length == 0 || length >= std::size(buffer)) return {};
+    const std::wstring name{buffer, length};
+    constexpr std::wstring_view prefix = L"Local\\negaflow-";
+    if (name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) return {};
+    for (const wchar_t c : std::wstring_view{name}.substr(prefix.size())) {
+        const bool safe = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+                          (c >= L'0' && c <= L'9') || c == L'-' || c == L'_' || c == L'.';
+        if (!safe) return {};
+    }
+    return name;
+}
+
 /// 장치 키를 뮤텍스 이름으로. 이름에 못 쓰는 글자만 걸러낸다.
 ///
 /// `Local\` 범위다. 스캐너는 대화형 세션이 쓰는 물건이고, `Global\` 로 올리면
@@ -57,7 +86,16 @@ std::wstring machineLockName(std::string_view deviceKey) {
     return name;
 }
 
+constexpr wchar_t kScanMarkerName[] = L"Local\\negaflow-scanner-sane.scanning";
+
 }  // namespace
+
+bool ProcessOwnership::scanRunningElsewhere() {
+    const HANDLE marker = OpenMutexW(SYNCHRONIZE, FALSE, kScanMarkerName);
+    if (marker == nullptr) return false;
+    CloseHandle(marker);
+    return true;
+}
 
 ProcessOwnership::SessionError ProcessOwnership::beginScanSession(std::uint64_t* outSessionID,
                                                                   std::string_view deviceKey) {
@@ -87,6 +125,9 @@ ProcessOwnership::SessionError ProcessOwnership::beginScanSession(std::uint64_t*
         // 스캔 자체를 거절하지는 않는다.
     }
 
+    // 표식은 쥐지 않는다. 핸들이 하나라도 열려 있으면 이름이 존재하고, 프로세스가 죽으면
+    // 함께 사라진다.
+    scanMarker_ = CreateMutexW(nullptr, FALSE, kScanMarkerName);
     activeSessionID_ = nextSessionID_++;
     if (outSessionID != nullptr) *outSessionID = activeSessionID_;
     return SessionError::None;
@@ -99,11 +140,14 @@ void ProcessOwnership::endScanSession(std::uint64_t sessionID) {
         current_ = ChildHandles{};
     }
     activeSessionID_ = 0;
-    cancellationRequested_ = false;
     if (machineLock_ != nullptr) {
         (void)ReleaseMutex(static_cast<HANDLE>(machineLock_));
         CloseHandle(static_cast<HANDLE>(machineLock_));
         machineLock_ = nullptr;
+    }
+    if (scanMarker_ != nullptr) {
+        CloseHandle(static_cast<HANDLE>(scanMarker_));
+        scanMarker_ = nullptr;
     }
 }
 
@@ -133,23 +177,26 @@ bool ProcessOwnership::lastCancellationWasForced() const {
     return forcedTermination_;
 }
 
-void ProcessOwnership::clearUtilityCancellation() {
-    std::lock_guard lock(mutex_);
-    if (activeSessionID_ != 0 || current_.process != nullptr) return;
-    cancellationRequested_ = false;
-}
-
 void ProcessOwnership::requestCancellation() {
+    // 핸들은 잠금 안에서 복제한다. 아래에서 기다리는 동안 획득 스레드가 자식을
+    // 거두고 원본을 닫을 수 있다 — `releaseChild` 는 같은 잠금을 거친 뒤에 닫는다.
     ChildHandles child{};
+    HANDLE process = nullptr;
+    HANDLE job = nullptr;
     {
         std::lock_guard lock(mutex_);
         cancellationRequested_ = true;
         child = current_;
+        process = duplicate(child.process);
+        job = duplicate(child.job);
     }
-    if (child.process == nullptr) return;
-
-    HANDLE process = static_cast<HANDLE>(child.process);
-    if (!stillRunning(process)) return;
+    struct Close {
+        HANDLE& handle;
+        ~Close() {
+            if (handle != nullptr) CloseHandle(handle);
+        }
+    } closeProcess{process}, closeJob{job};
+    if (process == nullptr || !stillRunning(process)) return;
 
     // ① graceful — 새 프로세스 그룹으로 띄운 자식에게만 보낼 수 있다.
     //    CTRL_C_EVENT 는 그룹 0(자기 그룹 전체)에만 갈 수 있어 우리 자신도
@@ -167,22 +214,28 @@ void ProcessOwnership::requestCancellation() {
         std::lock_guard lock(mutex_);
         forcedTermination_ = true;
     }
-    if (child.job != nullptr) {
-        (void)TerminateJobObject(static_cast<HANDLE>(child.job), 1);
+    if (job != nullptr) {
+        (void)TerminateJobObject(job, 1);
     } else {
         (void)TerminateProcess(process, 1);
     }
 }
 
+bool hasAttachedConsole() {
+    DWORD process = 0;
+    // 콘솔이 없으면 0 이다. 하나만 물어도 반환값은 붙어 있는 프로세스 수다.
+    return GetConsoleProcessList(&process, 1) != 0;
+}
+
 bool ensureConsoleForCancellation() {
-    if (GetConsoleWindow() != nullptr) return true;
+    if (hasAttachedConsole()) return true;
 
     // AllocConsole 은 표준 핸들 셋을 새 콘솔로 덮어쓴다. 우리 stdout 은 wire
     // 프로토콜이므로 저장했다가 되돌린다.
     HANDLE saved[3] = {GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE),
                        GetStdHandle(STD_ERROR_HANDLE)};
 
-    if (AllocConsole() == FALSE) return GetConsoleWindow() != nullptr;
+    if (AllocConsole() == FALSE) return hasAttachedConsole();
 
     SetStdHandle(STD_INPUT_HANDLE, saved[0]);
     SetStdHandle(STD_OUTPUT_HANDLE, saved[1]);
@@ -191,7 +244,38 @@ bool ensureConsoleForCancellation() {
     // 창은 보여줄 것이 없다. 취소 신호를 나를 통로로만 쓴다.
     HWND window = GetConsoleWindow();
     if (window != nullptr) (void)ShowWindow(window, SW_HIDE);
-    return window != nullptr;
+    return hasAttachedConsole();
+}
+
+HostCancellationListener::HostCancellationListener(ProcessOwnership& owner) {
+    const std::wstring name = cancelEventName();
+    if (name.empty()) return;
+    cancelEvent_ = OpenEventW(SYNCHRONIZE, FALSE, name.c_str());
+    if (cancelEvent_ == nullptr) return;
+    stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (stopEvent_ == nullptr) return;
+
+    thread_ = std::thread([this, &owner] {
+        const HANDLE handles[2] = {static_cast<HANDLE>(stopEvent_),
+                                   static_cast<HANDLE>(cancelEvent_)};
+        if (WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+            owner.requestCancellation();
+        }
+    });
+
+    // 기다리기 시작한 뒤에 알린다. 호스트는 이 신호가 있어야 유예를 준다.
+    const HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, (name + L".ready").c_str());
+    if (ready != nullptr) {
+        (void)SetEvent(ready);
+        CloseHandle(ready);
+    }
+}
+
+HostCancellationListener::~HostCancellationListener() {
+    if (stopEvent_ != nullptr) (void)SetEvent(static_cast<HANDLE>(stopEvent_));
+    if (thread_.joinable()) thread_.join();
+    if (stopEvent_ != nullptr) CloseHandle(static_cast<HANDLE>(stopEvent_));
+    if (cancelEvent_ != nullptr) CloseHandle(static_cast<HANDLE>(cancelEvent_));
 }
 
 void installConsoleCancellation(ProcessOwnership* owner) {

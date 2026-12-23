@@ -58,7 +58,7 @@ ProgressTracker::Update ProgressTracker::append(std::string_view chunk) {
 }
 
 std::string ProgressTracker::takeStderr() {
-    std::string result = trimmed(stderrAll_);
+    std::string result = trimmed(withoutProgressRecords(stderrAll_));
     stderrAll_.clear();
     return result;
 }

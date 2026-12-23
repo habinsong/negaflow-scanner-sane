@@ -217,6 +217,8 @@ public struct PluginScanEventV2: Codable, Sendable, Equatable {
     public var hasInfrared: Bool?
     public var warnings: [String]?
     public var appliedOptions: PluginAppliedScanOptionsV2?
+    /// result 전용. 적외선을 요청했지만 컬러만 돌려줄 때의 사유(그 밖에는 없다).
+    public var infraredFailure: String?
 
     public init(
         type: String,
@@ -233,7 +235,8 @@ public struct PluginScanEventV2: Codable, Sendable, Equatable {
         irPath: String? = nil,
         hasInfrared: Bool? = nil,
         warnings: [String]? = nil,
-        appliedOptions: PluginAppliedScanOptionsV2? = nil
+        appliedOptions: PluginAppliedScanOptionsV2? = nil,
+        infraredFailure: String? = nil
     ) {
         self.type = type
         protocolVersion = 2
@@ -251,5 +254,6 @@ public struct PluginScanEventV2: Codable, Sendable, Equatable {
         self.hasInfrared = hasInfrared
         self.warnings = warnings
         self.appliedOptions = appliedOptions
+        self.infraredFailure = infraredFailure
     }
 }

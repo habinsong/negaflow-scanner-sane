@@ -55,6 +55,10 @@ enum class Subcommand {
     RepairSaneConfig,
     /// **Windows 에서는 no-op**(D-05).
     RestoreSane,
+    /// `version` 과 `--version`.
+    Version,
+    /// 버전과 scanimage 위치를 보고한다. 장치는 열지 않는다.
+    Diagnose,
     /// 알 수 없는 것과 인자 없음. usage 를 낸다.
     Help,
 };

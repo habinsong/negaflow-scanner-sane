@@ -377,6 +377,8 @@ int main() {
         add("bright=" + rangeText(c.brightnessRange));
         add("contrast=" + rangeText(c.contrastRange));
         add("hwexp=" + rangeText(c.hardwareExposureRange));
+        add("focus=" + rangeText(c.focusRange));
+        add(std::string("af=") + (c.supportsAutofocus ? "true" : "false"));
         add("ox=" + rangeText(c.scanOriginXRange));
         add("oy=" + rangeText(c.scanOriginYRange));
         add("w=" + rangeText(c.scanWidthRange));

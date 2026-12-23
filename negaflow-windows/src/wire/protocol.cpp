@@ -93,6 +93,8 @@ JsonValue encodeCapabilities(const PluginCapabilities& capabilities) {
     setRangeIfPresent(j, "brightnessRange", capabilities.brightnessRange);
     setRangeIfPresent(j, "contrastRange", capabilities.contrastRange);
     setRangeIfPresent(j, "hardwareExposureRange", capabilities.hardwareExposureRange);
+    setRangeIfPresent(j, "focusRange", capabilities.focusRange);
+    j.setIfPresent("supportsAutofocus", capabilities.supportsAutofocus);
     setRangeIfPresent(j, "scanOriginXRange", capabilities.scanOriginXRange);
     setRangeIfPresent(j, "scanOriginYRange", capabilities.scanOriginYRange);
     setRangeIfPresent(j, "scanWidthRange", capabilities.scanWidthRange);

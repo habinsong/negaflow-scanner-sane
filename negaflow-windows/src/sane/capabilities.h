@@ -64,6 +64,8 @@ struct ScannerCapabilities {
     std::optional<util::OptionRange> brightnessRange;
     std::optional<util::OptionRange> contrastRange;
     std::optional<util::OptionRange> hardwareExposureRange;
+    std::optional<util::OptionRange> focusRange;
+    bool supportsAutofocus = false;
     std::optional<util::OptionRange> scanOriginXRange;
     std::optional<util::OptionRange> scanOriginYRange;
     std::optional<util::OptionRange> scanWidthRange;

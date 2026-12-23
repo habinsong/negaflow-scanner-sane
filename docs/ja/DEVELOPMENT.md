@@ -14,6 +14,8 @@
 | `repair-sane-config` | なし | 旧版negaflowプラグインが無効化したバックエンドだけを再有効化 |
 | `tune-sane` | なし | `repair-sane-config`の互換エイリアス |
 | `restore-sane` | なし | 最終手段として旧版の全体バックアップを復元 |
+| `version` | なし | プラグインのバージョン |
+| `diagnose` | なし | プラグインのバージョンと使用する `scanimage` のJSON。装置は開きません |
 
 protocol v2 の全イベントには `protocolVersion`、`requestID`、増加し続ける `sequence` が入ります。
 成功結果の `appliedOptions` は、出力 TIFF と実際の適用値を確認した後にだけ返します。negaflow は
@@ -52,6 +54,16 @@ capability は実際にスキャンする状態で読み取ります。SANE の�
 }
 ```
 
+## キャンセルと赤外線パスの失敗
+
+| ホストが渡すもの | 動作 |
+|---|---|
+| `SIGTERM` または `SIGINT`（macOS） | コマンドをキャンセルし、`scanimage` にスキャナーを解放させます |
+| `NEGAFLOW_CANCEL_EVENT=Local\negaflow-…`（Windows） | イベントオブジェクトの名前。プラグインは待ち受けを始めると `<名前>.ready` をシグナルし、その後このイベントをシグナル状態にすると同じようにキャンセルします |
+| `NEGAFLOW_ACCEPT_IR_FAILURE=1` | 赤外線パスだけが失敗した場合、`hasInfrared: false`、`appliedOptions.infrared: false`、`infraredFailure` を付けてカラー結果を返します |
+
+`NEGAFLOW_ACCEPT_IR_FAILURE` を指定しないホストには、従来どおりエラーを返し、ファイルを残しません。
+
 ## 要求値とエラー処理
 
 - 要求 DPI がデバイスの一覧または範囲に正確に含まれている必要があります。近い解像度には変更しません。
@@ -61,20 +73,24 @@ capability は実際にスキャンする状態で読み取ります。SANE の�
 - プレビューに IR や多重露光を暗黙に追加しません。
 - brightness、contrast、gamma をハードウェア多重露光の代わりには使いません。
 - 結果が要求と違う場合や検証に失敗した場合は、ファイルを破棄してエラーを返します。
+- 画素データが4GBを超える要求は、スキャン前に拒否します。`scanimage` が書くTIFFではそのサイズを表せません。
+- スキャン中は `detect`、`capabilities`、同じスキャナーの2つ目のスキャンをbusyとして拒否します。
 
 ## リポジトリ構成
 
 | パス | 役割 |
 |---|---|
-| `Sources/SANEPluginCore` | SANE検出、機能解析、取得、TIFF検証、IR、露出マージ |
-| `Sources/negaflow-scanner-sane` | negaflowスキャナープロトコル v2用の薄いJSON/CLIアダプター |
-| `Tests/SANEPluginCoreTests` | プロトコル、プロセス、オプション解析、TIFF、仮想スキャナーの回帰テスト |
-| `Installer` | 一括PKG配布構成、インストールスクリプト、Installer.app用リソース |
-| `scripts` | Universalビルド、署名、パッケージ、インストール、公証、リリース確認 |
+| `negaflow-mac/Sources/SANEPluginCore` | SANE検出、機能解析、取得、TIFF検証、IR、露出マージ |
+| `negaflow-mac/Sources/negaflow-scanner-sane` | negaflowスキャナープロトコル v2用の薄いJSON/CLIアダプター |
+| `negaflow-mac/Tests/SANEPluginCoreTests` | プロトコル、プロセス、オプション解析、TIFF、仮想スキャナーの回帰テスト |
+| `negaflow-mac/Installer` | 一括PKG配布構成、インストールスクリプト、Installer.app用リソース |
+| `negaflow-mac/scripts` | Universalビルド、署名、パッケージ、インストール、公証、リリース確認 |
+| `negaflow-windows` | 同じプロトコルのWindows用C++アダプターとテスト |
 
 ## 開発時の確認
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -84,14 +100,24 @@ swift build -c release
 領域、IR 経路を確認します。モーター、光学系、USB 転送、最終画質は再現しないので、実機検証では
 ありません。
 
+Windowsアダプターは、macOSのリポジトリルートで次のコマンドによりSwiftコードと照合します。
+
+```bash
+bash negaflow-windows/tools/parity-check.sh
+```
+
+一部のソースコメントが参照する `negaflow-windows/docs/` の設計文書はコミット `a3a1e71` で削除しました。
+`git show a3a1e71^:<パス>` で読めます。
+
 ## Releaseビルド
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 ```
 
 スクリプトは `arm64` と `x86_64` をビルドして Universal 実行ファイルに結合し、dSYM 作成、署名、
-パッケージ、SHA-256 記録、アーカイブ検証まで行います。出力先は `.build/release-artifacts/` です。
+パッケージ、SHA-256 記録、アーカイブ検証まで行います。出力先は `negaflow-mac/.build/release-artifacts/` です。
 
 配布署名と公証には、`NEGAFLOW_CODESIGN_IDENTITY`、`NEGAFLOW_NOTARY_KEYCHAIN_PROFILE`、
 `NEGAFLOW_RELEASE_MODE=distribution` が別途必要です。
@@ -99,6 +125,7 @@ NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 一括 PKG と DMG は次のコマンドで作成します。
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```
 

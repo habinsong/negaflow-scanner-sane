@@ -82,8 +82,8 @@ l'avis de licence et le texte complet de la GNU GPL v2 dans [COPYING](COPYING).
 
 Les installateurs contiennent également les [mentions tierces](THIRD_PARTY_NOTICES.md) relatives au
 composant Homebrew inclus et, pour la version Coolscan, aux sources SANE corrigées compilées sur le
-Mac de l'utilisateur. L'archive complète des sources du module, dans la même version, est publiée à
-côté de l'archive ZIP et incluse dans celle-ci, ainsi que dans le contenu du PKG et dans le DMG.
+Mac de l'utilisateur. L'archive complète des sources du module, dans la même version, est publiée avec
+chaque version et incluse dans le contenu du PKG et dans le DMG.
 
 negaflow est un projet Apache-2.0 séparé. Les noms de produits et de scanners servent uniquement à
 identifier des cibles compatibles ou mesurées et restent la propriété de leurs détenteurs respectifs.

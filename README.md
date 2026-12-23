@@ -82,8 +82,8 @@ notice and the full GNU GPL v2 text in [COPYING](COPYING).
 
 The installers include [third-party notices](THIRD_PARTY_NOTICES.md) for the bundled Homebrew
 component and, in the Coolscan variant, the patched SANE source built on the user's Mac. The
-matching complete plugin source archive is published beside the release ZIP and included in it, as
-well as in the PKG payload and the DMG.
+matching complete plugin source archive is published with each release and included in the PKG
+payload and the DMG.
 
 negaflow is a separate Apache-2.0 project. Product and scanner names are used only to identify
 compatible or measured targets; they remain the property of their respective owners.

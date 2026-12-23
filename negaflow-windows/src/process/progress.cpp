@@ -114,6 +114,33 @@ int progressRecordCount(std::string_view text) {
     return count;
 }
 
+std::string withoutProgressRecords(std::string_view text) {
+    if (progressRecordCount(text) == 0) return std::string{text};
+    std::string result;
+    std::string line;
+    const auto flush = [&] {
+        if (line.find_first_not_of(" \t") != std::string::npos) {
+            if (!result.empty()) result += '\n';
+            result += line;
+        }
+        line.clear();
+    };
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t at = i;
+        if (matchRecord(text, at, nullptr)) {
+            i = at;
+        } else if (text[i] == '\r' || text[i] == '\n') {
+            flush();
+            ++i;
+        } else {
+            line += text[i++];
+        }
+    }
+    flush();
+    return result;
+}
+
 std::optional<double> progressFraction(std::string_view text) {
     std::optional<std::string> last;
     size_t i = 0;
@@ -198,8 +225,10 @@ StderrClass classifyStderr(std::string_view message) {
         contains(s, "resource busy")) {
         return StderrClass::Busy;
     }
-    if (contains(s, "no such device") || contains(s, "invalid argument") ||
-        contains(s, "not connected")) {
+    // "invalid argument" 는 만료된 USB 주소로 장치를 열 때만 연결 문제다. 옵션을 거절할 때도
+    // 같은 말이 나오므로 그것까지 연결 문제로 알리면 사용자가 케이블을 의심하게 된다.
+    if (contains(s, "no such device") || contains(s, "not connected") ||
+        (contains(s, "open of device") && contains(s, "invalid argument"))) {
         return StderrClass::NotConnected;
     }
     return StderrClass::IoFailure;

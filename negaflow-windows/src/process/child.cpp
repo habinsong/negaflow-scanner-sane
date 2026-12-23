@@ -183,8 +183,13 @@ struct AnonymousPipe {
     sa.bInheritHandle = TRUE;
 
     const std::wstring requested = path.wstring();
-    Handle file{CreateFileW(requested.c_str(), GENERIC_WRITE, 0, &sa, CREATE_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr)};
+    // **검증 전에는 아무것도 지우지 않는다.** `CREATE_ALWAYS` 는 여는 순간 내용을
+    // 버린다. 있던 파일은 그대로 열고, reparse point 는 따라가지 않고 그 자체를
+    // 열어 거절한다. 검증을 통과한 뒤에만 길이를 0 으로 만든다.
+    Handle file{CreateFileW(requested.c_str(), GENERIC_WRITE, 0, &sa, OPEN_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN |
+                                FILE_FLAG_OPEN_REPARSE_POINT,
+                            nullptr)};
     if (!file.valid()) {
         error = "출력 파일을 만들 수 없습니다: " + formatLastError(GetLastError());
         return Handle{};
@@ -217,6 +222,10 @@ struct AnonymousPipe {
     finalPath.resize(length);
     if (!sameWindowsPath(stripExtendedPrefix(std::move(finalPath)), requested)) {
         error = "출력 경로가 다른 위치로 연결됩니다.";
+        return Handle{};
+    }
+    if (SetEndOfFile(file.get()) == 0) {
+        error = "출력 파일을 비울 수 없습니다: " + formatLastError(GetLastError());
         return Handle{};
     }
     return file;
@@ -283,12 +292,11 @@ struct LaunchedChild {
     startup.StartupInfo.hStdInput = stdinHandle;
     if (attributesReady) startup.lpAttributeList = attributes;
 
-    // 콘솔이 있으면 자식을 **자기 프로세스 그룹**으로 띄운다 — 그래야
-    // `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)` 가 우리 자신을 때리지
-    // 않고 자식에게만 간다(cancellation §4.1). 콘솔이 없으면(GUI 호스트의
-    // 자식) 제어 이벤트를 보낼 방법이 애초에 없으므로, 검은 창이 깜빡이지
-    // 않도록 `CREATE_NO_WINDOW` 를 준다. 그 경우 취소는 강제 종료 경로다.
-    const bool hasConsole = GetConsoleWindow() != nullptr;
+    // 콘솔이 있으면(창이 없어도) 자식이 그 콘솔을 함께 쓰고 **자기 프로세스
+    // 그룹**으로 뜬다 — 그래야 `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)` 가
+    // 우리 자신을 때리지 않고 자식에게만 간다(cancellation §4.1). 콘솔을 만들
+    // 수도 없었던 경우에만 `CREATE_NO_WINDOW` 로 띄우고, 그때 취소는 강제 종료다.
+    const bool hasConsole = hasAttachedConsole();
     DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
     flags |= attributesReady ? EXTENDED_STARTUPINFO_PRESENT : 0;
     flags |= hasConsole ? CREATE_NEW_PROCESS_GROUP : CREATE_NO_WINDOW;
@@ -423,6 +431,14 @@ std::wstring buildEnvironmentBlock(
         }
     }
 
+    // Windows 는 환경 블록이 이름순(대소문자 무시, ordinal)이길 요구한다.
+    // 덧붙인 항목이 끝에 남으면 그 조건이 깨진다.
+    std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+        return CompareStringOrdinal(a.first.data(), static_cast<int>(a.first.size()),
+                                    b.first.data(), static_cast<int>(b.first.size()),
+                                    TRUE) == CSTR_LESS_THAN;
+    });
+
     std::wstring block;
     for (const auto& [name, value] : entries) {
         block.append(name);
@@ -551,7 +567,6 @@ UtilityOutcome runUtility(const std::filesystem::path& executable,
     outcome.cancelled = ownership.cancellationRequested();
 
     ownership.releaseChild(child.process.get());
-    if (!ownedByScanSession) ownership.clearUtilityCancellation();
     return outcome;
 }
 

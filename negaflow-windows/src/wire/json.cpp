@@ -94,7 +94,7 @@ std::string escapeJsonString(std::string_view s) {
                     out += buf;
                 } else {
                     // **비ASCII 는 그대로 흘려보낸다.** UTF-8 바이트를 건드리지
-                    // 않는다. `/` 도 이스케이프하지 않는다.
+                    // 않는다.
                     out += static_cast<char>(c);
                 }
                 break;

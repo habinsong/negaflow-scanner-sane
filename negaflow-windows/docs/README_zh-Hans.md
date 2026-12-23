@@ -58,6 +58,8 @@ SANE 的可执行文件已经在安装包里，不需要另外下载。
 卸载时会问一次要不要把安装时打开的扫描仪通路还原。还原了 Windows 就回到原来的驱动，
 跳过则通路保留。无论选哪个，negaflow 本体和照片都不动。
 
+只删除它安装的文件。你自己放进插件文件夹的文件会保留。
+
 ## 找不到扫描仪时
 
 按顺序排查。
@@ -74,6 +76,8 @@ SANE 的可执行文件已经在安装包里，不需要另外下载。
 ```
 
 找到设备会返回 JSON。空列表说明 SANE 那一层就没找到。报错的话，错误信息就是原因。
+
+把 `detect` 换成 `diagnose`，会打印插件版本和所用的 `scanimage.exe`。报告问题时请附上这段输出。
 
 ## 扫描扫到一半停住
 
@@ -94,21 +98,30 @@ SANE 的可执行文件已经在安装包里，不需要另外下载。
 
 ```powershell
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane\negaflow-windows
+cd negaflow-scanner-sane
 
-cmake --preset x64-release
-cmake --build --preset x64-release
-ctest --preset x64-release --output-on-failure
+cmake -S negaflow-windows -B build -A x64 `
+  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-需要 Visual Studio 2022 和 CMake 3.28 或更高。
+需要 Visual Studio 2022 或更高、CMake 3.25 或更高，以及 vcpkg（设置 `VCPKG_ROOT`）。
 
 制作安装程序：
 
-下载 [v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) 的 Windows 对应源码包，指定解压后的 `source/plugin-dependencies` 目录。`C:\source\plugin-dependencies` 是示例路径。打包程序会核对 TIFF、zlib、RapidJSON 源码与已安装的 vcpkg 版本，并收集 SANE 原始源码包、各随附 DLL 的源码包及完整许可证。缺少源码或版本不匹配时会停止打包。MSYS2 中需要有 `zstd`。
+打包需要静态链接的 TIFF、zlib、RapidJSON 的源码目录。下载 [v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) 的 Windows 对应源码包，指定解压后的 `source/plugin-dependencies` 目录；下面的 `C:\source\plugin-dependencies` 是示例路径。打包程序会把这些源码与已安装的 vcpkg 版本核对，并收集 SANE 原始源码包、各随附 DLL 的源码包及完整许可证。缺少源码或版本不匹配时会停止打包。MSYS2 中需要有 `zstd`。
 
 ```powershell
-.\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+.\negaflow-windows\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+```
+
+已安装的版本与该目录不一致时，先生成新目录。脚本只收集构建时 vcpkg 已取得的源码包和端口配方，以及旧目录中的 NSIS 源码，不下载任何内容。
+
+```powershell
+py -3 .\negaflow-windows\scripts\collect-plugin-sources.py --installed .\build\vcpkg_installed `
+  --previous C:\source\plugin-dependencies --output C:\source\plugin-dependencies-new
 ```
 
 ## 相关文档

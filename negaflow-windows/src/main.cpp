@@ -46,6 +46,7 @@
 #include "wire/parse.h"
 #include "wire/protocol.h"
 #include "wire/snapshot.h"
+#include "wire/version.h"
 #include "wire/win_sink.h"
 #include "wire/writer.h"
 
@@ -128,6 +129,34 @@ using namespace negaflow;
     return data;
 }
 
+/// 선택적인 요청 본문을 읽는다. 입력을 닫지 않는 호출자 앞에서 멈추지 않도록 파이프는
+/// 정해진 시간만 기다린다.
+[[nodiscard]] std::string readOptionalStandardInput(DWORD timeoutMs) {
+    HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
+    if (handle == nullptr || handle == INVALID_HANDLE_VALUE) return {};
+    if (GetFileType(handle) != FILE_TYPE_PIPE) return readStandardInput();
+    (void)_setmode(_fileno(stdin), _O_BINARY);
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    std::string data;
+    std::vector<char> buffer(8192);
+    while (data.size() <= 1'048'576) {
+        DWORD available = 0;
+        // 실패는 쓰는 쪽이 닫았다는 뜻이다.
+        if (PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr) == 0) break;
+        if (available == 0) {
+            if (GetTickCount64() >= deadline) break;
+            Sleep(10);
+            continue;
+        }
+        DWORD read = 0;
+        const DWORD wanted =
+            available < buffer.size() ? available : static_cast<DWORD>(buffer.size());
+        if (ReadFile(handle, buffer.data(), wanted, &read, nullptr) == 0 || read == 0) break;
+        data.append(buffer.data(), read);
+    }
+    return data;
+}
+
 /// stdin 이 파이프나 파일인가. 콘솔이면 읽지 않는다.
 ///
 /// macOS 의 `isatty(fileno(stdin)) == 0` 대응이다. 사람이 터미널에서
@@ -175,6 +204,8 @@ void fail(std::string_view message) {
     wireCaps.brightnessRange = caps.brightnessRange;
     wireCaps.contrastRange = caps.contrastRange;
     wireCaps.hardwareExposureRange = caps.hardwareExposureRange;
+    wireCaps.focusRange = caps.focusRange;
+    wireCaps.supportsAutofocus = caps.supportsAutofocus;
     wireCaps.scanOriginXRange = caps.scanOriginXRange;
     wireCaps.scanOriginYRange = caps.scanOriginYRange;
     wireCaps.scanWidthRange = caps.scanWidthRange;
@@ -219,7 +250,7 @@ void fail(std::string_view message) {
                                   const std::string& deviceID) {
     std::optional<wire::DeviceIdentity> expected;
     if (standardInputIsRedirected()) {
-        const std::string body = readStandardInput();
+        const std::string body = readOptionalStandardInput(5'000);
         if (!body.empty()) {
             // macOS 는 `try?` 로 감싼다 — 해석하지 못하면 힌트 없이 진행한다.
             if (const auto request =
@@ -271,6 +302,8 @@ void emitError(wire::EventEmitter& emitter, wire::ByteSink& sink, std::string me
     applied.hardwareExposureTime = request.hardwareExposureTime;
     applied.brightnessAdjustment = request.brightnessAdjustment;
     applied.contrastAdjustment = request.contrastAdjustment;
+    applied.autofocus = request.autofocus;
+    applied.focusPosition = request.focusPosition;
     applied.outputRawTIFF = request.outputRawTIFF;
     return applied;
 }
@@ -324,7 +357,8 @@ void emitError(wire::EventEmitter& emitter, wire::ByteSink& sink, std::string me
     // 적용한 것과 호스트가 기대하는 것이 다르다.
     if (outcome.outputPath.string() != request->outputPath ||
         static_cast<int>(outcome.bitDepth) != request->bitDepth ||
-        outcome.hasInfrared != request->infrared) {
+        (outcome.hasInfrared != request->infrared &&
+         !(request->infrared && outcome.infraredFailure))) {
         emitError(emitter, sink,
                   sane::ScannerError{sane::ErrorCode::IoFailure,
                                      "scan 결과가 protocol v2 요청/적용 계약과 일치하지 "
@@ -344,6 +378,9 @@ void emitError(wire::EventEmitter& emitter, wire::ByteSink& sink, std::string me
     result.hasInfrared = outcome.hasInfrared;
     if (!outcome.warnings.empty()) result.warnings = outcome.warnings;
     result.appliedOptions = makeAppliedOptions(*request, outcome.appliedScanArea);
+    // 적외선을 얻지 못했으면 적용값도 false다. 사유는 `infraredFailure`로 알린다.
+    if (outcome.infraredFailure) result.appliedOptions->infrared = false;
+    result.infraredFailure = outcome.infraredFailure;
 
     const std::optional<std::string> line = emitter.emit(std::move(result));
     if (!line) {
@@ -367,6 +404,31 @@ void emitError(wire::EventEmitter& emitter, wire::ByteSink& sink, std::string me
         text += "\n";
     }
     wire::writeDiagnostic(text);
+    return 0;
+}
+
+[[nodiscard]] int runDiagnose(app::Backend& backend, wire::ByteSink& sink) {
+    const app::ScanimageLocation& location = backend.location();
+    wire::JsonValue report = wire::JsonValue::object();
+    report.set("pluginVersion", wire::JsonValue::string(std::string(wire::kPluginVersion)));
+    report.set("protocolVersion", wire::JsonValue::integer(2));
+    report.set("scanimagePath",
+               wire::JsonValue::string(location.found ? narrow(location.path.wstring())
+                                                      : std::string()));
+    std::string version;
+    if (!location.found) {
+        report.set("scanimageError", wire::JsonValue::string(location.failure));
+    } else if (const auto failure = backend.scanimageVersion(&version)) {
+        report.set("scanimageError", wire::JsonValue::string(failure->description()));
+    } else {
+        while (!version.empty() && (version.back() == '\n' || version.back() == '\r')) {
+            version.pop_back();
+        }
+        report.set("scanimageVersion", wire::JsonValue::string(version));
+    }
+    const auto text = wire::writeJson(report, wire::KeyOrder::Sorted);
+    if (!text) return 1;
+    (void)wire::writeAll(*text + "\n", sink);
     return 0;
 }
 
@@ -394,6 +456,9 @@ int main() {
     // 지킨다. 그래도 콘솔이 없으면 안전망은 Job Object 다 — 어댑터가 강제
     // 종료돼도 scanimage 가 남지 않는다.
     process::installConsoleCancellation(&ownership);
+    // GUI 호스트는 콘솔 제어 이벤트를 보낼 수 없어 이벤트 객체로 취소를 알린다.
+    // 변수가 없으면 아무것도 하지 않는다.
+    const process::HostCancellationListener hostCancellation{ownership};
 
     app::ScanimageLocation location = app::findScanimage();
     app::Backend backend{location, ownership};
@@ -410,6 +475,11 @@ int main() {
             return runSaneConfigNoop(location, /*restore=*/false);
         case wire::Subcommand::RestoreSane:
             return runSaneConfigNoop(location, /*restore=*/true);
+        case wire::Subcommand::Version:
+            (void)wire::writeAll(std::string(wire::kPluginVersion) + "\n", sink);
+            return 0;
+        case wire::Subcommand::Diagnose:
+            return runDiagnose(backend, sink);
         case wire::Subcommand::Help:
             return 0;
     }

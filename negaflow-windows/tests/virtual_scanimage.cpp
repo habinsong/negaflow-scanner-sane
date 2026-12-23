@@ -36,6 +36,8 @@
 // of-8200i-se OpticFilm 8200i SE (GL128) 해상도 7200..150 11단, 36.58x25, IR 없음
 // ```
 //
+// `NEGAFLOW_VSCAN_IR_FAIL=1` 은 시나리오와 별개로 적외선 패스만 실패시킨다.
+//
 // `epson` 으로 시작하는 시나리오는 전부 Epson 페르소나이고, `of-` 로 시작하는
 // 것은 OpticFilm 모델별 페르소나다.
 //
@@ -597,6 +599,11 @@ int main(int argc, char** argv) {
     const std::string mode = valueOf("--mode");
     const bool infraredPass =
         source.find("Infrared") != std::string::npos || mode.find("Infrared") != std::string::npos;
+    // `NEGAFLOW_VSCAN_IR_FAIL=1` 은 컬러 패스는 두고 적외선 패스만 실패시킨다.
+    if (infraredPass && environmentValue("NEGAFLOW_VSCAN_IR_FAIL") == "1") {
+        err("scanimage: sane_start: Error during device I/O\n");
+        return 1;
+    }
     const int samples = (infraredPass || mode == "Gray") ? 1 : 3;
     const std::string depth = valueOf("--depth");
     const int bits = depth == "8" ? 8 : 16;

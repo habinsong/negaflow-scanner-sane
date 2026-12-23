@@ -68,6 +68,7 @@ correctifs entrent.
 | Liste de profondeurs Coolscan | Corrige l'allocation amont de `coolscan2` et `coolscan3` |
 | Hauteur de scan `epson2` | Corrige la hauteur que remontent les scanners à plat Epson |
 | Infrarouge `epson2` | Lève le blocage `SANE_FRAME_IR` pour produire une passe infrarouge |
+| Perfection V500 Photo (`epson2`) | Charge l'interpréteur d'Epson depuis le pilote ICA installé pour que le V500 Photo numérise |
 | OpticFilm Gray | Permet à un OpticFilm 8100 ou 7400 v2 de terminer une numérisation Gray |
 | Rétroportage amont OpticFilm | Apporte le travail `genesys` de SANE postérieur à 1.4.0 : l'OpticFilm 8200i SE (`07b3:1825`, GL128) et des corrections pour les 7400 v1 et 7600i v1 |
 
@@ -96,12 +97,12 @@ brew install sane-backends
 scanimage -L
 ```
 
-Puis compilez le module depuis les sources, ou installez-le depuis le ZIP de la version.
+Puis compilez le module depuis les sources. `install.sh` le compile et le place dans le dossier des modules de negaflow.
 
 ```bash
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane
-swift build -c release
+cd negaflow-scanner-sane/negaflow-mac
+./install.sh
 ```
 
 ## Quand aucun scanner n'apparaît
@@ -114,8 +115,11 @@ swift build -c release
 4. **Un autre programme le tient-il ?** Fermez VueScan ou l'utilitaire du fabricant.
 
 ```bash
-/usr/local/bin/negaflow-scanner-sane detect
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" detect
 ```
+
+`diagnose` à la place de `detect` affiche la version du module et le `scanimage` utilisé. Joignez cette
+sortie quand vous signalez un problème.
 
 ## Appareils vérifiés
 
@@ -130,6 +134,7 @@ Un scanner absent de la liste peut très bien fonctionner, il n'a simplement pas
 ## Compilation et vérifications
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -140,6 +145,7 @@ pour vérifier l'aperçu, la numérisation, la zone de scan et le chemin infraro
 reproduisent ni les moteurs, ni l'optique, ni le transfert USB, ni la qualité finale.
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```

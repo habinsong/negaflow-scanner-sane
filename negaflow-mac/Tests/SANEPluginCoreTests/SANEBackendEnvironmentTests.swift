@@ -75,6 +75,35 @@ final class SANEBackendEnvironmentTests: XCTestCase {
     // MARK: - USB 주소 재획득 회귀 테스트
     //
     // 스캐너의 libusb 주소는 리셋마다 바뀐다(010 ↔ 011). scanimage -L 출력에서
+    func testFailureMessagesDropProgressRecords() {
+        XCTAssertEqual(
+            SANEBackend.withoutProgressRecords(
+                "Progress: 10.0%\rProgress: (34/512)\rscanimage: sane_read: Device busy\n"
+            ),
+            "scanimage: sane_read: Device busy"
+        )
+        XCTAssertEqual(
+            SANEBackend.withoutProgressRecords("scanimage: boom\r\n"),
+            "scanimage: boom\r\n"
+        )
+    }
+
+    /// 옵션 거절의 "Invalid argument" 를 연결 문제로 알리면 사용자가 케이블을 의심하게 된다.
+    func testInvalidArgumentMeansDisconnectedOnlyWhenOpeningTheDevice() {
+        XCTAssertEqual(
+            SANEBackend.utilityErrorCode(
+                forStderr: "scanimage: open of device genesys:libusb:000:010 failed: Invalid argument"
+            ),
+            .notConnected
+        )
+        XCTAssertEqual(
+            SANEBackend.utilityErrorCode(
+                forStderr: "scanimage: setting of option --mode failed (Invalid argument)"
+            ),
+            .ioFailure
+        )
+    }
+
     // 현재 주소를 올바로 파싱해 내는지 검증. 주소가 틀리면 "Invalid argument" 로 open 실패.
 
     func testParseDeviceAddressFromScanimageListOutput() {

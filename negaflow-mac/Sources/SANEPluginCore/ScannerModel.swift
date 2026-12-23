@@ -321,13 +321,16 @@ public struct ScanResult: Codable, Sendable, Equatable {
     /// 요청 복사가 아니라 실제로 scanimage에 보낸 스캔 영역. 백엔드 절삭을 피하려고
     /// 높이가 1mm 미만 정렬됐을 수 있으므로, 소비자는 이 값으로 결과를 검증해야 한다.
     public var appliedScanArea: ScanArea?
+    /// 적외선을 요청했지만 얻지 못한 사유. 컬러 결과만 남긴 경우에만 있다
+    /// (호스트가 그런 결과를 받겠다고 알린 때 — `SANEBackend.acceptsInfraredFailure`).
+    public var infraredFailure: String?
 
     public init(
         rawFileURL: URL, previewImage: Data? = nil, width: Int, height: Int,
         resolution: Resolution, bitDepth: BitDepth, colorSpace: String = "Generic RGB",
         hasInfraredChannel: Bool = false, infraredFileURL: URL? = nil, scanDuration: Double = 0,
         backendUsed: BackendType = .sane, warnings: [String] = [],
-        appliedScanArea: ScanArea? = nil
+        appliedScanArea: ScanArea? = nil, infraredFailure: String? = nil
     ) {
         self.rawFileURL = rawFileURL; self.previewImage = previewImage
         self.width = width; self.height = height; self.resolution = resolution
@@ -335,6 +338,7 @@ public struct ScanResult: Codable, Sendable, Equatable {
         self.hasInfraredChannel = hasInfraredChannel; self.infraredFileURL = infraredFileURL
         self.scanDuration = scanDuration; self.backendUsed = backendUsed; self.warnings = warnings
         self.appliedScanArea = appliedScanArea
+        self.infraredFailure = infraredFailure
     }
 }
 

@@ -1,6 +1,6 @@
 # Code and distribution provenance
 
-Last updated: 2026-12-06
+Last updated: 2026-12-23
 
 This file records the source and release boundary of `negaflow-scanner-sane`.
 It is an auditable project record, not a legal opinion.
@@ -38,16 +38,16 @@ the complete reported device identifier and builds arguments only from options
 reported by that device. Device behavior is not inferred by copying a SANE
 backend implementation.
 
-The `windows/` directory holds the Windows adapter, written for this project in
+The `negaflow-windows/` directory holds the Windows adapter, written for this project in
 C++ by the same author and distributed under the same GPL-2.0-or-later terms.
 It is a port of the Swift adapter's own logic, checked against the Swift
-implementation by the parity harness in `windows/tools/`. Like the Swift
+implementation by the parity harness in `negaflow-windows/tools/`. Like the Swift
 package it compiles and links no SANE headers or libraries; it launches
 `scanimage` and parses its documented command output. Its only third-party
-build dependencies are libtiff and RapidJSON, resolved from vcpkg at build
-time and not vendored into this tree.
+build dependencies are libtiff (with zlib) and RapidJSON, resolved from vcpkg
+at build time and not vendored into this tree.
 
-Outside `windows/`, the source tree contains no C, C++, or Objective-C. Nowhere
+Outside `negaflow-windows/`, the source tree contains no C, C++, or Objective-C. Nowhere
 in the tree is there a vendored native dependency, a vendored SANE tree, or a
 prebuilt SANE binary. Release verification rejects those additions. The patches
 embedded in the Homebrew formula are GPL-2.0-or-later and are distributed as
@@ -79,7 +79,7 @@ build it on the user's machine, so the plug-in distribution contains GPL
 binaries and must carry the corresponding source.
 
 - Recipe and patches: [`sane-runtime/`](negaflow-mac/sane-runtime/),
-  `PKGBUILD`, sixteen patches, and `SOURCES.md` describing each one
+  `PKGBUILD`, seventeen patches, and `SOURCES.md` describing each one
 - The pinned tarball hash plus that recipe reproduces the exact runtime
 
 The chain stays process-separated at every link:
@@ -94,8 +94,8 @@ scanimage.exe (GPL-2.0-or-later)
 
 The adapter does not link `libsane`. It runs `scanimage` and parses its
 output, the same relationship the macOS plug-in has. The Windows adapter's
-own sources live in `windows/` and carry this project's GPL tag;
-`scripts/verify-provenance.py` fails the build if any third-party licence tag
+own sources live in `negaflow-windows/` and carry this project's GPL tag;
+`negaflow-mac/scripts/verify-provenance.py` fails the build if any third-party licence tag
 or copyright line appears there.
 
 - SANE source: <https://gitlab.com/sane-project/backends>
@@ -124,7 +124,7 @@ The standalone release publishes the same source archive beside the binary
 ZIP and embeds it in the ZIP. Release verification compares both copies and
 checks the source tree needed to rebuild the plug-in.
 
-`scripts/verify-installer.sh` expands the PKG and mounts the DMG read-only to
+`negaflow-mac/scripts/verify-installer.sh` expands the PKG and mounts the DMG read-only to
 check those files and compare the packaged source archive.
 
 ## Automated check
@@ -132,7 +132,7 @@ check those files and compare the packaged source archive.
 Run:
 
 ```bash
-python3 scripts/verify-provenance.py
+python3 negaflow-mac/scripts/verify-provenance.py
 ```
 
 The check inventories every tracked or release-candidate file, rejects vendored

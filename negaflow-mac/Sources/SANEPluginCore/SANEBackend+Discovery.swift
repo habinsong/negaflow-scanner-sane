@@ -192,6 +192,10 @@ extension SANEBackend {
         if identity == nil {
             identity = try? await resolveIdentity(devname: devname, backend: backend)
         }
+        // 위 조회는 실패를 삼키므로, 그 사이에 온 취소는 여기서 다시 확인한다.
+        if isScanCancellationRequested() {
+            throw ScannerError(.cancelled, "스캔이 취소되었습니다.")
+        }
         let snapshot = SANECapabilitySnapshot(
             schemaVersion: SANECapabilitySnapshot.currentSchemaVersion,
             deviceID: scannerID,

@@ -15,9 +15,15 @@ final class SANEBackendEpsonInfraredPassTests: XCTestCase {
 
     private func scanWithInfrared(
         _ device: VirtualSANEDevice,
-        fixture: VirtualScanimageFixture
+        fixture: VirtualScanimageFixture,
+        acceptsInfraredFailure: Bool = false,
+        onProgress: @escaping @Sendable (ScanProgress) -> Void = { _ in }
     ) async throws -> (result: ScanResult, invocations: [String]) {
-        let backend = SANEBackend(scanimagePath: fixture.executableURL.path)
+        let backend = SANEBackend(
+            scanimagePath: fixture.executableURL.path,
+            acquisitionFirstProgressTimeout: 60,
+            acceptsInfraredFailure: acceptsInfraredFailure
+        )
         let detected = try await backend.detectScanners()
         XCTAssertEqual(detected.count, 1, device.name)
         let descriptor = try XCTUnwrap(detected.first, device.name)
@@ -38,7 +44,7 @@ final class SANEBackendEpsonInfraredPassTests: XCTestCase {
             temporaryOutputURL: fixture.outputURL("scan.tiff"),
             capabilityToken: report.capabilityToken
         )
-        let result = try await backend.startFullScan(options) { _ in }
+        let result = try await backend.startFullScan(options, progress: onProgress)
         let invocations = try fixture.invocations()
             .split(separator: "\n")
             .map(String.init)
@@ -117,6 +123,74 @@ final class SANEBackendEpsonInfraredPassTests: XCTestCase {
             result.warnings.contains { $0.contains("30x20") && $0.contains("\(result.width)x\(result.height)") },
             "\(result.warnings)"
         )
+    }
+
+    /// 결과를 받겠다고 알린 호스트에는 컬러를 남기고 사유를 함께 돌려준다.
+    func testInfraredPassFailureKeepsTheColorScanWhenTheHostAcceptsIt() async throws {
+        var device = try device(named: "Epson Perfection V800 (IR)")
+        device.infraredPassFails = true
+        let fixture = try VirtualScanimageFixture(device: device)
+        defer { fixture.cleanup() }
+
+        let (result, _) = try await scanWithInfrared(
+            device, fixture: fixture, acceptsInfraredFailure: true
+        )
+
+        XCTAssertFalse(result.hasInfraredChannel)
+        XCTAssertNil(result.infraredFileURL)
+        XCTAssertTrue(result.infraredFailure?.contains("Out of memory") == true, "\(result)")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: result.rawFileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: SANEBackend.infraredURL(for: result.rawFileURL).path
+        ))
+    }
+
+    /// 알리지 않는 호스트는 적외선이 빠진 결과를 거절하므로, 오류로 끝내고 컬러도 남기지 않는다.
+    func testInfraredPassFailureStillFailsTheScanForOlderHosts() async throws {
+        var device = try device(named: "Epson Perfection V800 (IR)")
+        device.infraredPassFails = true
+        let fixture = try VirtualScanimageFixture(device: device)
+        defer { fixture.cleanup() }
+
+        do {
+            _ = try await scanWithInfrared(device, fixture: fixture)
+            XCTFail("적외선 없는 결과를 돌려주면 안 된다")
+        } catch let error as ScannerError {
+            XCTAssertEqual(error.code, .ioFailure, "\(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.outputURL("scan.tiff").path))
+    }
+
+    /// 적외선 패스가 시작하면서 진행률이 뒤로 가면 안 된다.
+    func testProgressDoesNotGoBackwardsDuringTheInfraredPass() async throws {
+        let device = try device(named: "Epson Perfection V800 (IR)")
+        let fixture = try VirtualScanimageFixture(device: device)
+        defer { fixture.cleanup() }
+        let recorded = ProgressRecorder()
+
+        _ = try await scanWithInfrared(device, fixture: fixture) { recorded.append($0.fraction) }
+
+        let fractions = recorded.values
+        XCTAssertEqual(fractions, fractions.sorted(), "\(fractions)")
+        XCTAssertEqual(fractions.last, 1.0)
+    }
+
+    private final class ProgressRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [Double] = []
+
+        func append(_ value: Double?) {
+            guard let value else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            storage.append(value)
+        }
+
+        var values: [Double] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
     }
 
     /// 재격자화 대상은 모델로 가른다. 백엔드가 같아도 검증된 기종은 들어오지 않는다.

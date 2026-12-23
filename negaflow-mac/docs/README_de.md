@@ -66,6 +66,7 @@ und den OpticFilm 8200i SE zum Laufen. Diese Patches kommen hinzu.
 | Coolscan-Tiefenliste | Korrigiert die Zuteilung in `coolscan2` und `coolscan3` |
 | `epson2` Scanhöhe | Korrigiert die von Epson-Flachbettgeräten gemeldete Höhe |
 | `epson2` Infrarot | Hebt die `SANE_FRAME_IR`-Sperre auf, sodass ein Infrarotdurchlauf entsteht |
+| `epson2` Perfection V500 Photo | Lädt Epsons Interpreter aus dem installierten ICA-Treiber, damit der V500 Photo scannt |
 | OpticFilm Gray | Lässt einen OpticFilm 8100 oder 7400 v2 einen Gray-Scan abschließen |
 | OpticFilm-Upstream-Backport | Übernimmt die `genesys`-Arbeit von SANE nach 1.4.0: den OpticFilm 8200i SE (`07b3:1825`, GL128) und Korrekturen für 7400 v1 und 7600i v1 |
 
@@ -94,12 +95,12 @@ brew install sane-backends
 scanimage -L
 ```
 
-Danach bauen Sie das Plug-in aus dem Quellcode oder installieren es aus dem Release-ZIP.
+Danach bauen Sie das Plug-in aus dem Quellcode. `install.sh` baut es und legt es in den Plug-in-Ordner von negaflow.
 
 ```bash
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane
-swift build -c release
+cd negaflow-scanner-sane/negaflow-mac
+./install.sh
 ```
 
 ## Wenn kein Scanner auftaucht
@@ -112,8 +113,11 @@ swift build -c release
 4. **Hält es ein anderes Programm?** Schließen Sie VueScan oder das Herstellerprogramm.
 
 ```bash
-/usr/local/bin/negaflow-scanner-sane detect
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" detect
 ```
+
+`diagnose` anstelle von `detect` gibt die Version des Plug-ins und das verwendete `scanimage` aus. Fügen Sie
+diese Ausgabe einer Fehlermeldung bei.
 
 ## Geprüfte Geräte
 
@@ -128,6 +132,7 @@ Ein Scanner, der hier fehlt, kann durchaus laufen, er wurde nur nicht geprüft.
 ## Bauen und prüfen
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -138,6 +143,7 @@ Vorschau, Scan, Scanbereich und Infrarotpfad zu prüfen. Motoren, Optik, USB-Üb
 die endgültige Bildqualität bilden sie nicht ab.
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```

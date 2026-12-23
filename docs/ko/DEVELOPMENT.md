@@ -14,6 +14,8 @@
 | `repair-sane-config` | 없음 | 구버전 negaflow 플러그인이 꺼 둔 백엔드만 다시 활성화 |
 | `tune-sane` | 없음 | `repair-sane-config` 호환 별칭 |
 | `restore-sane` | 없음 | 최후 수단으로 구버전 전체 백업 복구 |
+| `version` | 없음 | 플러그인 버전 |
+| `diagnose` | 없음 | 플러그인 버전과 사용하는 `scanimage` 를 담은 JSON. 장치는 열지 않음 |
 
 protocol v2의 모든 이벤트에는 `protocolVersion`, `requestID`와 계속 증가하는 `sequence`가
 들어갑니다. 성공 결과의 `appliedOptions`는 출력 TIFF와 실제 적용값을 확인한 뒤에만 기록합니다.
@@ -52,6 +54,16 @@ capability는 실제로 스캔할 상태에서 읽습니다. SANE 옵션은 서�
 }
 ```
 
+## 취소와 적외선 패스 실패
+
+| 호스트가 주는 것 | 동작 |
+|---|---|
+| `SIGTERM` 또는 `SIGINT`(macOS) | 명령을 취소하고 `scanimage` 가 스캐너를 정리하게 함 |
+| `NEGAFLOW_CANCEL_EVENT=Local\negaflow-…`(Windows) | 이벤트 객체의 이름. 플러그인은 들을 준비가 되면 `<이름>.ready` 를 신호하며, 그 뒤 이 이벤트를 켜면 같은 방식으로 취소 |
+| `NEGAFLOW_ACCEPT_IR_FAILURE=1` | 적외선 패스만 실패하면 `hasInfrared: false`, `appliedOptions.infrared: false`, `infraredFailure` 와 함께 컬러 결과를 돌려줌 |
+
+`NEGAFLOW_ACCEPT_IR_FAILURE` 를 주지 않는 호스트에는 이전처럼 오류를 돌려주고 파일을 남기지 않습니다.
+
 ## 요청값과 실패 처리
 
 - 요청한 DPI가 장치의 목록이나 범위에 정확히 있어야 합니다. 가까운 해상도로 바꾸지 않습니다.
@@ -61,20 +73,24 @@ capability는 실제로 스캔할 상태에서 읽습니다. SANE 옵션은 서�
 - 프리뷰에 IR이나 다중 노출을 몰래 덧붙이지 않습니다.
 - 밝기, 대비나 gamma를 하드웨어 다중 노출처럼 사용하지 않습니다.
 - 결과가 요청과 다르거나 검증에 실패하면 해당 파일을 버리고 오류를 반환합니다.
+- 화소 데이터가 4GB 를 넘는 요청은 스캔 전에 거절합니다. `scanimage` 가 쓰는 TIFF 로는 그 크기를 적을 수 없습니다.
+- 스캔이 도는 동안 `detect`, `capabilities`, 같은 스캐너의 두 번째 스캔은 busy 로 거절합니다.
 
 ## 저장소 구성
 
 | 경로 | 역할 |
 |---|---|
-| `Sources/SANEPluginCore` | SANE 장치 찾기, 기능 해석, 스캔, TIFF 검증, IR과 노출 병합 |
-| `Sources/negaflow-scanner-sane` | negaflow 스캐너 프로토콜 v2용 JSON/CLI 어댑터 |
-| `Tests/SANEPluginCoreTests` | 프로토콜, 프로세스, 옵션 파서, TIFF와 가상 스캐너 회귀 테스트 |
-| `Installer` | 원샷 PKG 배포 구성, 설치 스크립트와 Installer.app 화면 자료 |
-| `scripts` | 유니버설 빌드, 서명, 패키징, 설치, 공증과 릴리스 확인 |
+| `negaflow-mac/Sources/SANEPluginCore` | SANE 장치 찾기, 기능 해석, 스캔, TIFF 검증, IR과 노출 병합 |
+| `negaflow-mac/Sources/negaflow-scanner-sane` | negaflow 스캐너 프로토콜 v2용 JSON/CLI 어댑터 |
+| `negaflow-mac/Tests/SANEPluginCoreTests` | 프로토콜, 프로세스, 옵션 파서, TIFF와 가상 스캐너 회귀 테스트 |
+| `negaflow-mac/Installer` | 원샷 PKG 배포 구성, 설치 스크립트와 Installer.app 화면 자료 |
+| `negaflow-mac/scripts` | 유니버설 빌드, 서명, 패키징, 설치, 공증과 릴리스 확인 |
+| `negaflow-windows` | 같은 프로토콜의 Windows 용 C++ 어댑터와 시험 |
 
 ## 개발 확인
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -83,14 +99,24 @@ swift build -c release
 모델별 가상 스캐너 테스트는 실제 subprocess와 TIFF 계약으로 프리뷰, 본 스캔, 스캔 영역과 IR 경로를
 확인합니다. 스캐너 모터, 광학계, USB 전송이나 최종 화질은 재현하지 않으므로 실기기 검증이 아닙니다.
 
+Windows 어댑터는 macOS 에서 저장소 루트의 아래 명령으로 Swift 코드와 대조합니다.
+
+```bash
+bash negaflow-windows/tools/parity-check.sh
+```
+
+일부 소스 주석이 가리키는 `negaflow-windows/docs/` 설계 문서는 커밋 `a3a1e71` 에서 지웠습니다.
+`git show a3a1e71^:<경로>` 로 읽습니다.
+
 ## 릴리스 빌드
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 ```
 
 스크립트는 `arm64`와 `x86_64`를 빌드해 유니버설 실행 파일로 합치고, dSYM 생성, 서명, 패키징,
-SHA-256 기록과 압축 파일 검증까지 수행합니다. 산출물은 `.build/release-artifacts/`에 저장됩니다.
+SHA-256 기록과 압축 파일 검증까지 수행합니다. 산출물은 `negaflow-mac/.build/release-artifacts/`에 저장됩니다.
 
 배포 서명과 공증에는 `NEGAFLOW_CODESIGN_IDENTITY`, `NEGAFLOW_NOTARY_KEYCHAIN_PROFILE`,
 `NEGAFLOW_RELEASE_MODE=distribution`이 추가로 필요합니다.
@@ -98,6 +124,7 @@ SHA-256 기록과 압축 파일 검증까지 수행합니다. 산출물은 `.bui
 원샷 PKG와 DMG는 아래 명령으로 만듭니다.
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```
 

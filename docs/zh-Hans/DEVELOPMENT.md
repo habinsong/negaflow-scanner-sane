@@ -14,6 +14,8 @@
 | `repair-sane-config` | 无 | 只重新启用旧版 negaflow 插件禁用的后端 |
 | `tune-sane` | 无 | `repair-sane-config` 的兼容别名 |
 | `restore-sane` | 无 | 仅在最后手段下恢复旧版完整备份 |
+| `version` | 无 | 插件版本 |
+| `diagnose` | 无 | 以 JSON 给出插件版本和所用的 `scanimage`。不打开设备 |
 
 每个 protocol v2 事件都包含 `protocolVersion`、`requestID` 和持续递增的 `sequence`。只有在检查输出
 TIFF 与实际应用的扫描设置后，成功结果才会包含 `appliedOptions`。negaflow 会把 `capabilities` 返回的
@@ -51,6 +53,16 @@ TIFF 与实际应用的扫描设置后，成功结果才会包含 `appliedOption
 }
 ```
 
+## 取消与红外扫描失败
+
+| 主机提供的内容 | 行为 |
+|---|---|
+| `SIGTERM` 或 `SIGINT`（macOS） | 取消命令，并让 `scanimage` 释放扫描仪 |
+| `NEGAFLOW_CANCEL_EVENT=Local\negaflow-…`（Windows） | 事件对象的名称。插件开始监听时会将 `<名称>.ready` 置为有信号；之后将该事件置为有信号即以同样方式取消 |
+| `NEGAFLOW_ACCEPT_IR_FAILURE=1` | 仅红外扫描失败时，返回彩色结果，并带 `hasInfrared: false`、`appliedOptions.infrared: false` 和 `infraredFailure` |
+
+未设置 `NEGAFLOW_ACCEPT_IR_FAILURE` 的主机与以前一样收到错误，且不保留文件。
+
 ## 请求值与失败处理
 
 - 请求的 DPI 必须准确存在于设备列表或范围中，不会自动改为相近分辨率。
@@ -60,20 +72,24 @@ TIFF 与实际应用的扫描设置后，成功结果才会包含 `appliedOption
 - 预览不会暗中加入 IR 或多重曝光。
 - 不会用 brightness、contrast 或 gamma 模拟硬件多重曝光。
 - 如果结果与请求不符或验证失败，插件会丢弃文件并返回错误。
+- 像素数据超过 4GB 的请求会在扫描前被拒绝。`scanimage` 写出的 TIFF 无法记录这个大小。
+- 扫描进行时，`detect`、`capabilities` 以及对同一扫描仪的第二次扫描会以 busy 拒绝。
 
 ## 仓库结构
 
 | 路径 | 作用 |
 |---|---|
-| `Sources/SANEPluginCore` | SANE 发现、功能解析、采集、TIFF 验证、IR 与曝光合并 |
-| `Sources/negaflow-scanner-sane` | negaflow 扫描仪协议 v2 的轻量 JSON/CLI 适配层 |
-| `Tests/SANEPluginCoreTests` | 协议、进程、选项解析、TIFF 和虚拟扫描仪回归测试 |
-| `Installer` | 一键 PKG 分发配置、安装脚本和 Installer.app 界面资源 |
-| `scripts` | Universal 构建、签名、打包、安装、公证和发布检查 |
+| `negaflow-mac/Sources/SANEPluginCore` | SANE 发现、功能解析、采集、TIFF 验证、IR 与曝光合并 |
+| `negaflow-mac/Sources/negaflow-scanner-sane` | negaflow 扫描仪协议 v2 的轻量 JSON/CLI 适配层 |
+| `negaflow-mac/Tests/SANEPluginCoreTests` | 协议、进程、选项解析、TIFF 和虚拟扫描仪回归测试 |
+| `negaflow-mac/Installer` | 一键 PKG 分发配置、安装脚本和 Installer.app 界面资源 |
+| `negaflow-mac/scripts` | Universal 构建、签名、打包、安装、公证和发布检查 |
+| `negaflow-windows` | 使用同一协议的 Windows C++ 适配器及其测试 |
 
 ## 开发检查
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -82,14 +98,24 @@ swift build -c release
 按型号设计的虚拟扫描仪测试会运行真实子进程并验证 TIFF 协议，包括预览、完整扫描、扫描区域和 IR
 路径。它们不模拟扫描仪电机、光学系统、USB 传输或最终画质，因此不算真实硬件验证。
 
+Windows 适配器在 macOS 上于仓库根目录用下面的命令与 Swift 代码比对：
+
+```bash
+bash negaflow-windows/tools/parity-check.sh
+```
+
+部分源码注释提到的 `negaflow-windows/docs/` 设计文档已在提交 `a3a1e71` 中删除。
+可用 `git show a3a1e71^:<路径>` 阅读。
+
 ## 发布构建
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 ```
 
 脚本会构建 `arm64` 和 `x86_64`，合并为 Universal 可执行文件，创建 dSYM，完成签名和打包，写入
-SHA-256 校验值并验证归档。输出位于 `.build/release-artifacts/`。
+SHA-256 校验值并验证归档。输出位于 `negaflow-mac/.build/release-artifacts/`。
 
 发行签名与公证还需要 `NEGAFLOW_CODESIGN_IDENTITY`、`NEGAFLOW_NOTARY_KEYCHAIN_PROFILE` 和
 `NEGAFLOW_RELEASE_MODE=distribution`。
@@ -97,6 +123,7 @@ SHA-256 校验值并验证归档。输出位于 `.build/release-artifacts/`。
 用以下命令生成独立的一键 PKG 和 DMG：
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```
 

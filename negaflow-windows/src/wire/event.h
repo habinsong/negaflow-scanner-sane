@@ -12,7 +12,7 @@
 // PluginAppliedScanOptionsV2   명시적 encode → 옵셔널이 nil 이면 **null 명시**
 // ```
 //
-// **후자가 예외이고 그 예외가 의도적이다.** 호스트가 `appliedOptions` 의 12키를
+// **후자가 예외이고 그 예외가 의도적이다.** 호스트가 `appliedOptions` 의 키를
 // 필수로 요구한다(본체 `10-scanner/protocol-contract.md` §9.1: "key omission은
 // decode failure입니다"). 그 문장의 적용 범위는 `appliedOptions` 하나뿐인데,
 // 이것을 "모든 옵셔널 키는 항상 있어야 한다"로 읽으면 macOS 실측과 정면으로
@@ -52,6 +52,8 @@ struct AppliedScanOptionsV2 {
     std::optional<int> hardwareExposureTime;
     std::optional<double> brightnessAdjustment;
     std::optional<double> contrastAdjustment;
+    std::optional<bool> autofocus;
+    std::optional<int> focusPosition;
     bool outputRawTIFF = true;
 };
 
@@ -73,6 +75,8 @@ struct ScanEventV2 {
     std::optional<bool> hasInfrared;
     std::optional<std::vector<std::string>> warnings;
     std::optional<AppliedScanOptionsV2> appliedOptions;
+    /// result 전용. 적외선을 요청했지만 컬러만 돌려줄 때의 사유.
+    std::optional<std::string> infraredFailure;
 };
 
 /// `ScanArea` → JSON. 옵셔널이 없으므로 4키가 항상 나온다.

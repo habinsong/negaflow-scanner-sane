@@ -30,6 +30,7 @@ extension SANEBackend {
 
         let outURL = options.temporaryOutputURL
             ?? Self.makeTempURL(prefix: "negaflow_scan", suffix: ".tiff")
+        try Self.validateScanOutputPaths(outURL, includesInfrared: options.infraredEnabled)
 
         if options.multiExposureEnabled, options.resolution != .preview {
             return try await startSoftwareMultiPassScan(options, outputURL: outURL, progress: progress)
@@ -45,6 +46,7 @@ extension SANEBackend {
         let t0 = Date()
         var warnings: [String] = []
         var infraredURL: URL? = nil
+        var infraredFailure: String? = nil
 
         try await runSingleAcquisition(
             options: options,
@@ -57,11 +59,13 @@ extension SANEBackend {
             progress: progress
         )
         if media.usesInfrared, media.irStrategy.needsSeparatePass {
-            let (irURL, irWarnings) = await acquireInfraredPass(
-                options: options, media: media, mainOutputURL: outURL, progress: progress
+            let pass = try await acquireInfraredPass(
+                options: options, media: media, mainOutputURL: outURL,
+                startProgress: 0.80, progress: progress
             )
-            infraredURL = irURL
-            warnings += irWarnings
+            infraredURL = pass.url
+            infraredFailure = pass.failure
+            warnings += pass.warnings
         }
         if case .cleanImage = media.irStrategy {
             warnings.append("IR dust removal applied inside the SANE backend (--clean-image); no separate IR channel file.")
@@ -73,6 +77,7 @@ extension SANEBackend {
             media: media,
             outputURL: outURL,
             infraredURL: infraredURL,
+            infraredFailure: infraredFailure,
             duration: duration,
             warnings: warnings
         )
@@ -93,7 +98,7 @@ extension SANEBackend {
         defer {
             if !Self.shouldKeepMultiPassArtifacts {
                 for url in urls {
-                    try? FileManager.default.removeItem(at: url)
+                    Self.removeScanFile(at: url)
                 }
             }
         }
@@ -129,6 +134,8 @@ extension SANEBackend {
                 outputURL: outputURL
             )
         } catch {
+            // 저장하다 만 파일이 결과처럼 남지 않게 한다.
+            Self.removeScanFile(at: outputURL)
             self.lastError = ScannerError(.ioFailure, "multi-sample merge failed: \(error.localizedDescription)")
             throw lastError!
         }
@@ -142,13 +149,17 @@ extension SANEBackend {
 
         // IR: 별도 패스 전략(genesys 소스/epson2 모드)만 다중노출과 조합 가능.
         var infraredURL: URL? = nil
+        var infraredFailure: String? = nil
         if media.usesInfrared {
             if media.irStrategy.needsSeparatePass {
-                let (irURL, irWarnings) = await acquireInfraredPass(
-                    options: options, media: media, mainOutputURL: outputURL, progress: progress
+                // 병합 진행률(0.82)보다 뒤로 가지 않게 그 자리에서 시작한다.
+                let pass = try await acquireInfraredPass(
+                    options: options, media: media, mainOutputURL: outputURL,
+                    startProgress: 0.82, progress: progress
                 )
-                infraredURL = irURL
-                warnings += irWarnings
+                infraredURL = pass.url
+                infraredFailure = pass.failure
+                warnings += pass.warnings
             } else {
                 warnings.append("Infrared skipped: this device's IR method cannot be combined with multi-exposure passes.")
             }
@@ -160,6 +171,7 @@ extension SANEBackend {
             media: media,
             outputURL: outputURL,
             infraredURL: infraredURL,
+            infraredFailure: infraredFailure,
             duration: duration,
             warnings: warnings
         )
@@ -353,6 +365,8 @@ extension SANEBackend {
             }
         }
 
+        try Self.validateOutputSize(options)
+
         try validateAdjustment(
             options.brightnessAdjustment,
             range: media.brightnessRange,
@@ -411,6 +425,22 @@ extension SANEBackend {
         }
         guard range?.containsExactly(value) == true else {
             throw ScannerError(.unsupportedOption, "요청 \(name) 값을 정확히 적용할 수 없습니다.")
+        }
+    }
+
+    /// `scanimage` 의 TIFF 는 길이를 32비트로 적는다. 화소가 4GiB 를 넘으면 파일 길이가 잘리고,
+    /// ImageIO 는 오류 없이 틀린 화소를 돌려준다(2026-12-23 실측). 긴 스캔 전에 거절한다.
+    static func validateOutputSize(_ options: ScanOptions) throws {
+        let pixelsPerMM = Double(options.resolution.dpi) / 25.4
+        let bytes = (options.scanArea.widthMM * pixelsPerMM).rounded(.down)
+            * (options.scanArea.heightMM * pixelsPerMM).rounded(.down)
+            * (options.colorMode == .color ? 3 : 1)
+            * (options.bitDepth == .sixteen ? 2 : 1)
+        guard bytes <= Double(UInt32.max) - 1_048_576 else {
+            throw ScannerError(
+                .unsupportedOption,
+                "요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다. 해상도나 스캔 영역을 줄여 주세요."
+            )
         }
     }
 
@@ -476,9 +506,13 @@ extension SANEBackend {
         media: MediaSelection,
         outputURL: URL,
         infraredURL: URL?,
+        infraredFailure: String?,
         duration: TimeInterval,
         warnings: [String]
     ) throws -> ScanResult {
+        var infraredURL = infraredURL
+        var infraredFailure = infraredFailure
+        var warnings = warnings
         do {
             let metadata = try Self.validatedScannedTIFF(
                 at: outputURL,
@@ -486,17 +520,25 @@ extension SANEBackend {
                 expectedColorMode: options.colorMode
             )
             if options.infraredEnabled {
-                guard let infraredURL else {
+                if let url = infraredURL {
+                    do {
+                        let infrared = try Self.validatedScannedTIFF(
+                            at: url,
+                            expectedBitDepth: options.bitDepth,
+                            expectedColorMode: .gray
+                        )
+                        guard infrared.width == metadata.width,
+                              infrared.height == metadata.height else {
+                            throw ScannerError(.ioFailure, "RGB/IR TIFF 픽셀 크기가 일치하지 않습니다.")
+                        }
+                    } catch let error as ScannerError where acceptsInfraredFailure {
+                        Self.removeScanFile(at: url)
+                        infraredURL = nil
+                        infraredFailure = "Infrared result rejected: \(error.localizedDescription)"
+                        warnings.append(infraredFailure!)
+                    }
+                } else if !acceptsInfraredFailure || infraredFailure == nil {
                     throw ScannerError(.ioFailure, "요청한 별도 IR 채널 결과가 없습니다.")
-                }
-                let infrared = try Self.validatedScannedTIFF(
-                    at: infraredURL,
-                    expectedBitDepth: options.bitDepth,
-                    expectedColorMode: .gray
-                )
-                guard infrared.width == metadata.width,
-                      infrared.height == metadata.height else {
-                    throw ScannerError(.ioFailure, "RGB/IR TIFF 픽셀 크기가 일치하지 않습니다.")
                 }
             } else if infraredURL != nil {
                 throw ScannerError(.ioFailure, "요청하지 않은 IR 채널 결과가 생성됐습니다.")
@@ -518,11 +560,12 @@ extension SANEBackend {
                     originYMM: media.originYMM ?? options.scanArea.originYMM,
                     widthMM: media.widthMM ?? options.scanArea.widthMM,
                     heightMM: media.heightMM ?? options.scanArea.heightMM
-                )
+                ),
+                infraredFailure: options.infraredEnabled && infraredURL == nil ? infraredFailure : nil
             )
         } catch let error as ScannerError {
-            try? FileManager.default.removeItem(at: outputURL)
-            if let infraredURL { try? FileManager.default.removeItem(at: infraredURL) }
+            Self.removeScanFile(at: outputURL)
+            if let infraredURL { Self.removeScanFile(at: infraredURL) }
             lastError = error
             throw error
         }
@@ -612,7 +655,7 @@ extension SANEBackend {
                    err.code == .timeout,
                    err.message.contains("첫 이미지 데이터"),
                    !isScanCancellationRequested() {
-                    try? FileManager.default.removeItem(at: outputURL)
+                    Self.removeScanFile(at: outputURL)
                     invalidateAddressCache()
                     progress(ScanProgress(
                         phase: .warmingLamp,
@@ -621,11 +664,11 @@ extension SANEBackend {
                     ))
                     continue
                 }
-                try? FileManager.default.removeItem(at: outputURL)
+                Self.removeScanFile(at: outputURL)
                 self.lastError = err
                 throw err
             } catch {
-                try? FileManager.default.removeItem(at: outputURL)
+                Self.removeScanFile(at: outputURL)
                 self.lastError = ScannerError(.ioFailure, error.localizedDescription)
                 throw error
             }
@@ -637,16 +680,29 @@ extension SANEBackend {
 
     // MARK: 별도 IR 패스 (genesys IR 소스 / epson2 커스텀 Infrared 모드)
 
+    private struct InfraredPass {
+        var url: URL?
+        var warnings: [String]
+        /// 얻지 못한 사유. `url`이 nil일 때만 있다.
+        var failure: String?
+
+        static func failed(_ reason: String) -> InfraredPass {
+            InfraredPass(url: nil, warnings: [reason], failure: reason)
+        }
+    }
+
     /// RGB 본 스캔 후 같은 지오메트리/해상도로 IR 채널을 한 번 더 읽는다.
-    /// IR 실패는 본 스캔을 무효화하지 않는다(경고로 보고).
+    /// IR 실패는 여기서 던지지 않고 사유로 돌려준다. 컬러 결과를 남길지는 호스트가 그런 결과를
+    /// 받는지에 달렸다(`validatedScanResult`). 취소는 실패가 아니므로 던지고 컬러도 지운다.
     private func acquireInfraredPass(
         options: ScanOptions,
         media: MediaSelection,
         mainOutputURL: URL,
+        startProgress: Double,
         progress: @escaping @Sendable (ScanProgress) -> Void
-    ) async -> (URL?, [String]) {
+    ) async throws -> InfraredPass {
         let irURL = Self.infraredURL(for: mainOutputURL)
-        progress(ScanProgress(phase: .scanningIR, fraction: 0.86, message: "Scanning infrared"))
+        progress(ScanProgress(phase: .scanningIR, fraction: startProgress, message: "Scanning infrared"))
         // 장치의 IR 모드가 본 스캔 해상도를 받지 않으면 가까운 해상도로 읽고 아래에서 늘린다.
         let infraredDPI = await infraredResolutionOverride(options: options, media: media)
         do {
@@ -657,18 +713,22 @@ extension SANEBackend {
                 outputURL: irURL,
                 brightness: nil,
                 resolutionOverride: infraredDPI,
-                staleRetryProgress: 0.86,
-                scanProgressRange: 0.80...0.96,
+                staleRetryProgress: startProgress,
+                scanProgressRange: startProgress...0.96,
                 progress: progress
             )
         } catch {
-            try? FileManager.default.removeItem(at: irURL)
-            return (nil, ["Infrared pass failed: \(error.localizedDescription)"])
+            Self.removeScanFile(at: irURL)
+            if isScanCancellationRequested() || (error as? ScannerError)?.code == .cancelled {
+                Self.removeScanFile(at: mainOutputURL)
+                throw ScannerError(.cancelled, "스캔이 취소되었습니다.")
+            }
+            return .failed("Infrared pass failed: \(error.localizedDescription)")
         }
         let (w, h) = Self.imageSize(at: irURL)
         guard w > 0, h > 0 else {
-            try? FileManager.default.removeItem(at: irURL)
-            return (nil, ["Infrared pass produced an unreadable image; IR channel dropped."])
+            Self.removeScanFile(at: irURL)
+            return .failed("Infrared pass produced an unreadable image; IR channel dropped.")
         }
         var warnings: [String] = []
         // V500 Photo 의 IR 은 800/1600/3200(x2400) dpi 로만 읽혀 본 스캔과 픽셀 격자가 다를 수 있고,
@@ -701,11 +761,11 @@ extension SANEBackend {
                     warnings.append("Infrared could not be registered to the color scan (too little dust); it is used unshifted.")
                 }
             } catch {
-                try? FileManager.default.removeItem(at: irURL)
-                return (nil, ["Infrared pass could not be resampled: \(error.localizedDescription)"])
+                Self.removeScanFile(at: irURL)
+                return .failed("Infrared pass could not be resampled: \(error.localizedDescription)")
             }
         }
-        return (irURL, warnings)
+        return InfraredPass(url: irURL, warnings: warnings, failure: nil)
     }
 
     static func infraredURL(for outputURL: URL) -> URL {

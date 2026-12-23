@@ -50,8 +50,14 @@ public final class SANEBackend: ScannerBackend, @unchecked Sendable {
     nonisolated(unsafe) var currentProcess: Process?
     nonisolated(unsafe) var activeScanSessionID: UUID?
     nonisolated(unsafe) var scanCancellationRequested = false
+    /// 호스트의 종료 신호를 받았는가. 한 번 서면 내려가지 않는다(`requestTermination`).
+    nonisolated(unsafe) var terminationRequested = false
     nonisolated(unsafe) var stderrBuffer = ""
     nonisolated(unsafe) var scanProgressBuffer = ""
+    /// 적외선 패스가 실패해도 컬러 결과를 돌려줄 것인가. 호스트가
+    /// `NEGAFLOW_ACCEPT_IR_FAILURE=1` 로 알릴 때만 참이다. 알리지 않는 호스트는 적외선이 빠진
+    /// 결과를 거절하므로, 그때는 사유를 담은 오류로 끝낸다.
+    let acceptsInfraredFailure: Bool
     let utilityProcessTimeout: TimeInterval
     let acquisitionFirstProgressTimeout: TimeInterval
     let acquisitionProgressStallTimeout: TimeInterval
@@ -70,8 +76,11 @@ public final class SANEBackend: ScannerBackend, @unchecked Sendable {
         scanimagePath: String? = nil,
         utilityProcessTimeout: TimeInterval = 180,
         acquisitionFirstProgressTimeout: TimeInterval,
-        acquisitionProgressStallTimeout: TimeInterval? = nil
+        acquisitionProgressStallTimeout: TimeInterval? = nil,
+        acceptsInfraredFailure: Bool =
+            ProcessInfo.processInfo.environment["NEGAFLOW_ACCEPT_IR_FAILURE"] == "1"
     ) {
+        self.acceptsInfraredFailure = acceptsInfraredFailure
         self.scanimage = scanimagePath
             ?? ProcessInfo.processInfo.environment["NEGAFLOW_SCANIMAGE_PATH"]
             ?? Self.findScanimage()

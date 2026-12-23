@@ -29,14 +29,19 @@ sudo rm -rf /Library/Developer/CommandLineTools
 xcode-select --install
 ```
 
-古い環境にも `git` は残るため、ファイルの有無だけでは導入済みと判定されます。インストーラーは
-代わりに実行中の macOS の SDK を探し、無ければ何も入れる前に停止します。
+古いインストールにも `git` は残るため、ファイルの確認では導入済みに見えます。インストーラーはファイルから
+推測しません。ツールが古い場合はインストール中に Homebrew が知らせ、そこでインストールが止まります。
 
 Homebrew は事前に入れておく必要はありません。パッケージに公式署名済みの Homebrew インストーラーが
 含まれ、`brew` が無いときだけ実行します。既存の Homebrew はそのまま使います。
 
 `mac26` 版は SANE 1.4.0 をソースからビルドするため数分かかり、進行バーはビルドの進行を表示
 できません。`mac14` 版はビルド済み bottle を入れるのですぐ終わります。
+
+### Windows の場合
+
+インストーラーは `%TEMP%\negaflow-scanner-sane-install.log` に記録し、プラグインフォルダーに
+`install.log` として写しを残します。ほかのファイルがあるフォルダーにはインストールせず、何も変更しません。
 
 ## スキャナーが見つからない
 
@@ -100,6 +105,15 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 `brew list --versions sane-backends sane-backends-negaflow`、スキャナーの機種名と、上の 3 段階の
 出力が必要です。
 
+手順1の `detect` と同じように `diagnose` を実行すると、プラグインのバージョンと使用する `scanimage` のパスが表示されます。
+
+## スキャンが拒否されるとき
+
+| メッセージ | 意味 | すること |
+|---|---|---|
+| `다른 스캔이 진행 중이라 스캐너를 열지 않았습니다` | 別のスキャンが実行中のため、スキャナーを開きませんでした | 終了を待つか、キャンセルします |
+| `요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다` | 画素データが4GBを超え、`scanimage` のTIFFでは表せません | 解像度かスキャン範囲を下げます |
+
 ## SANE設定
 
 修正済み keg は独自の `etc/sane.d` を使い、通常の Homebrew 版 `dll.conf` を変更しません。`detect` は
@@ -107,7 +121,7 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 コメントはそのまま残します。同じ修復を手動で実行できます。
 
 ```bash
-.build/release/negaflow-scanner-sane repair-sane-config
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" repair-sane-config
 ```
 
 旧版の `dll.conf.negaflow-backup` が残っている場合、次のコマンドは現在のファイル全体をその
@@ -115,5 +129,5 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 使用してください。
 
 ```bash
-.build/release/negaflow-scanner-sane restore-sane
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" restore-sane
 ```

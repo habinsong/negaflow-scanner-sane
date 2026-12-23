@@ -74,6 +74,23 @@ ValidationResult validateExactOptions(const ScanOptions& options, const MediaSel
         }
     }
 
+    // --- 초점 ---
+    // 장치에 없는 옵션을 조용히 빼고 스캔하지 않는다.
+    if (options.autofocus.value_or(false)) {
+        if (!media.hasAutofocusOption) {
+            return unsupported("이 스캐너는 --autofocus를 제공하지 않습니다.");
+        }
+    } else if (options.focusPosition.has_value()) {
+        if (!media.focusRange.has_value()) {
+            return unsupported("이 스캐너는 --focus를 제공하지 않습니다.");
+        }
+        if (!util::containsExactly(*media.focusRange,
+                                   static_cast<double>(*options.focusPosition))) {
+            return unsupported("요청 focus " + std::to_string(*options.focusPosition) +
+                               "을 정확히 적용할 수 없습니다.");
+        }
+    }
+
     // --- 비트 심도 ---
     if (media.fixedDepth.has_value()) {
         // 고정 심도 기기는 --depth 를 보낼 수 없다. 요청이 그 값과 같을 때만 통과.
@@ -207,6 +224,21 @@ ValidationResult validateExactOptions(const ScanOptions& options, const MediaSel
     }
 
     // --- 밝기·대비 ---
+    // `scanimage` 의 TIFF 는 길이를 32비트로 적는다. 화소가 4GiB 를 넘으면 파일 길이가
+    // 잘린다. 긴 스캔 전에 거절한다.
+    {
+        const double pixelsPerMM = static_cast<double>(options.resolutionDPI) / 25.4;
+        const double bytes = std::floor(options.scanArea.widthMM * pixelsPerMM) *
+                             std::floor(options.scanArea.heightMM * pixelsPerMM) *
+                             (options.colorMode == ColorMode::Color ? 3.0 : 1.0) *
+                             (options.bitDepth == BitDepth::Sixteen ? 2.0 : 1.0);
+        if (bytes > 4294967295.0 - 1048576.0) {
+            return unsupported(
+                "요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다. 해상도나 스캔 영역을 줄여 "
+                "주세요.");
+        }
+    }
+
     if (auto e = validateAdjustment(options.brightnessAdjustment, media.brightnessRange,
                                     "brightness")) {
         return e;

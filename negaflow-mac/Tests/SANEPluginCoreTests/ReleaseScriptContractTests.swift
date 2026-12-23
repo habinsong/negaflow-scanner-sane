@@ -71,9 +71,29 @@ final class ReleaseScriptContractTests: XCTestCase {
         XCTAssertTrue(workflow.contains(#"cd "$ARTIFACTS""#))
         XCTAssertFalse(workflow.contains(" .build/release-artifacts"))
         XCTAssertTrue(workflow.contains("shasum -a 256 -c SHA256SUMS.txt"))
-        XCTAssertTrue(workflow.contains("actions/upload-artifact@v7"))
+        XCTAssertTrue(workflow.contains("actions/upload-artifact@"))
         XCTAssertFalse(workflow.contains("NEGAFLOW_RELEASE_MODE: local"))
         XCTAssertFalse(workflow.contains("NEGAFLOW_INSTALLER_MODE: local"))
+    }
+
+    /// 태그는 옮길 수 있어, 서명 비밀을 쓰는 잡에 다른 코드가 들어올 수 있다.
+    func testWorkflowsPinEveryActionToACommit() throws {
+        for path in [
+            ".github/workflows/ci.yml",
+            ".github/workflows/distribution.yml",
+            ".github/workflows/windows.yml",
+        ] {
+            let uses = try source(named: path)
+                .split(whereSeparator: \.isNewline)
+                .filter { $0.contains("uses:") }
+            XCTAssertFalse(uses.isEmpty, path)
+            for line in uses {
+                XCTAssertNotNil(
+                    line.range(of: #"uses: [\w./-]+@[0-9a-f]{40} # v\d"#, options: .regularExpression),
+                    "\(path): \(line)"
+                )
+            }
+        }
     }
 
     func testMacOS26WorkflowsActuallyBuildPatchedCoolscanFormula() throws {

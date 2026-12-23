@@ -28,14 +28,19 @@ sudo rm -rf /Library/Developer/CommandLineTools
 xcode-select --install
 ```
 
-过旧的安装仍保留 `git`，因此只查文件会判定为已安装。安装器改为查找当前 macOS 的 SDK，若不存在则在
-安装任何内容之前停止。
+过旧的安装仍保留 `git`，因此只查文件会判定为已安装。安装器不根据文件猜测：工具过旧时，Homebrew 会在
+安装过程中自行报告，安装到此停止。
 
 Homebrew 无需预先安装。安装包内含官方签名的 Homebrew 安装器，仅在没有 `brew` 时运行。已有的
 Homebrew 按原样使用。
 
 `mac26` 版从源码构建 SANE 1.4.0，需要数分钟，进度条无法显示构建进度。`mac14` 版安装预编译 bottle，
 很快完成。
+
+### 在 Windows 上
+
+安装程序把日志写到 `%TEMP%\negaflow-scanner-sane-install.log`，并在插件文件夹中留一份 `install.log`。
+它不会安装到已有其他文件的文件夹，也不会改动其中的内容。
 
 ## 找不到扫描仪
 
@@ -97,18 +102,27 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 反馈问题时需要一并提供 macOS 版本、Mac 机型、`scanimage --version`、
 `brew list --versions sane-backends sane-backends-negaflow`、扫描仪型号以及上述三步的输出。
 
+像第 1 步的 `detect` 那样运行 `diagnose`，会打印插件版本和所用的 `scanimage` 路径。
+
+## 扫描被拒绝
+
+| 提示 | 含义 | 处理办法 |
+|---|---|---|
+| `다른 스캔이 진행 중이라 스캐너를 열지 않았습니다` | 另一项扫描正在进行，因此没有打开扫描仪 | 等待其结束或取消 |
+| `요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다` | 像素数据超过 4GB，`scanimage` 的 TIFF 无法记录 | 降低分辨率或缩小扫描区域 |
+
 ## SANE 配置
 
 修补后的 keg 使用自己的 `etc/sane.d`，不会修改普通 Homebrew 安装的 `dll.conf`。`detect` 会自动修复
 旧版 negaflow 插件禁用的行，同时保留发行版和用户原有的注释。也可以手动执行相同修复：
 
 ```bash
-.build/release/negaflow-scanner-sane repair-sane-config
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" repair-sane-config
 ```
 
 如果仍有旧版 `dll.conf.negaflow-backup`，下面的命令会用该备份替换整个当前文件。备份后的更改也会被
 撤销，因此仅在局部修复无效时使用：
 
 ```bash
-.build/release/negaflow-scanner-sane restore-sane
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" restore-sane
 ```

@@ -1,15 +1,33 @@
 import Foundation
 
 extension SANEBackend {
+    /// SIGTERM을 받은 scanimage가 `sane_cancel()`을 끝낼 때까지 기다리는 시간. 넘기면 SIGKILL한다.
+    /// 호스트의 강제 종료 유예(scan 5초, detect·capabilities 2초)보다 짧아야 플러그인이 먼저 정리한다.
+    static let scanTerminationGrace: TimeInterval = 4.0
+    static let utilityTerminationGrace: TimeInterval = 1.5
+
     public func cancelScan() async {
-        // 진행 중인 scanimage 프로세스를 즉시 종료한다.
+        // 진행 중인 scanimage 프로세스를 종료한다.
         // 단순 Task.cancel() 로는 잡히지 않는다 — 실제 Process 를 죽여야 USB 가 풀린다.
-        guard let process = requestOwnedScanCancellation(), process.isRunning else { return }
+        let (process, grace) = requestOwnedScanCancellation()
+        guard let process, process.isRunning else { return }
+        Self.terminateThenKill(process, grace: grace)
+    }
+
+    /// 호스트가 종료 신호를 보냈다. `cancelScan`과 달리 되돌리지 않는다 — 신호가 두 scanimage
+    /// 실행 사이(재시도 대기, 다음 노출 패스)에 와도 다음 실행을 띄우지 않는다.
+    public func requestTermination() async {
+        markTerminationRequested()
+        await cancelScan()
+    }
+
+    /// SIGTERM을 보내고, grace 안에 끝나지 않으면 같은 Process 인스턴스의 PID만 SIGKILL한다.
+    fileprivate static func terminateThenKill(_ process: Process, grace: TimeInterval) {
         process.terminate()
-        // 같은 Process 인스턴스가 0.5초 후에도 살아 있을 때만 해당 PID를 강제 종료한다.
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) {
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
         }
     }
 
@@ -21,7 +39,7 @@ extension SANEBackend {
         if let process = currentProcess, !process.isRunning {
             currentProcess = nil
         }
-        guard !scanCancellationRequested else {
+        guard !scanCancellationRequested, !terminationRequested else {
             throw ScannerError(.cancelled, "스캔이 취소되었습니다.")
         }
         guard activeScanSessionID == nil, currentProcess == nil else {
@@ -49,20 +67,29 @@ extension SANEBackend {
         return currentProcess
     }
 
-    private func requestOwnedScanCancellation() -> Process? {
+    private func requestOwnedScanCancellation() -> (Process?, TimeInterval) {
         processLock.lock()
         defer { processLock.unlock() }
         guard activeScanSessionID != nil || currentProcess != nil else {
-            return nil
+            return (nil, 0)
         }
         scanCancellationRequested = true
-        return currentProcess
+        let grace = activeScanSessionID != nil
+            ? Self.scanTerminationGrace
+            : Self.utilityTerminationGrace
+        return (currentProcess, grace)
+    }
+
+    private func markTerminationRequested() {
+        processLock.lock()
+        defer { processLock.unlock() }
+        terminationRequested = true
     }
 
     func isScanCancellationRequested() -> Bool {
         processLock.lock()
         defer { processLock.unlock() }
-        return scanCancellationRequested
+        return scanCancellationRequested || terminationRequested
     }
 
     private func launchOwnedScanProcess(
@@ -75,7 +102,7 @@ extension SANEBackend {
               requiresScanSession ? activeScanSessionID != nil : activeScanSessionID == nil else {
             throw ScannerError(.busy, "소유한 scanimage process slot을 사용할 수 없습니다.")
         }
-        guard !scanCancellationRequested else {
+        guard !scanCancellationRequested, !terminationRequested else {
             throw ScannerError(.cancelled, "스캔이 취소되었습니다.")
         }
         try process.run()
@@ -108,12 +135,7 @@ extension SANEBackend {
         timer.schedule(deadline: .now() + utilityProcessTimeout)
         timer.setEventHandler { [weak proc] in
             guard let proc, timeoutState.claimTimeout(for: proc) else { return }
-            proc.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                if proc.isRunning {
-                    kill(proc.processIdentifier, SIGKILL)
-                }
-            }
+            Self.terminateThenKill(proc, grace: Self.utilityTerminationGrace)
         }
         timer.resume()
         // `-d`가 붙은 실행만 장치를 실제로 연다. 목록 조회(-L/-f)는 주소를 바꾸지 않는다.
@@ -151,24 +173,28 @@ extension SANEBackend {
             let message = detail.isEmpty
                 ? "scanimage가 종료 코드 \(proc.terminationStatus)로 실패했습니다."
                 : detail
-            let normalized = message.lowercased()
-            let code: ScannerError.Code
-            if normalized.contains("access to resource has been denied")
-                || normalized.contains("device busy")
-                || normalized.contains("resource busy") {
-                code = .busy
-            } else if normalized.contains("no such device")
-                || normalized.contains("invalid argument")
-                || normalized.contains("not connected") {
-                code = .notConnected
-            } else {
-                code = .ioFailure
-            }
-            let error = ScannerError(code, message)
+            let error = ScannerError(Self.utilityErrorCode(forStderr: message), message)
             lastError = error
             throw error
         }
         return stdout
+    }
+
+    /// scanimage 의 stderr 문장으로 오류 종류를 정한다. "invalid argument" 는 만료된 USB 주소로
+    /// 장치를 열 때만 연결 문제다. 옵션을 거절할 때도 같은 말이 나온다.
+    static func utilityErrorCode(forStderr message: String) -> ScannerError.Code {
+        let normalized = message.lowercased()
+        if normalized.contains("access to resource has been denied")
+            || normalized.contains("device busy")
+            || normalized.contains("resource busy") {
+            return .busy
+        }
+        if normalized.contains("no such device")
+            || normalized.contains("not connected")
+            || (normalized.contains("open of device") && normalized.contains("invalid argument")) {
+            return .notConnected
+        }
+        return .ioFailure
     }
 
     /// 백그라운드 drain 스레드가 안전하게 쓸 수 있는 버퍼 홀더.
@@ -228,12 +254,7 @@ extension SANEBackend {
                       self.claimTimeout() != nil else {
                     return
                 }
-                process.terminate()
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-                    if process.isRunning {
-                        kill(process.processIdentifier, SIGKILL)
-                    }
-                }
+                SANEBackend.terminateThenKill(process, grace: SANEBackend.scanTerminationGrace)
             }
             timer.resume()
 
@@ -313,9 +334,13 @@ extension SANEBackend {
             proc.arguments = args
             proc.environment = makeSaneEnvironmentWithDefaultDevice()
             self.stderrBuffer = ""
-            try? FileManager.default.removeItem(at: outputURL)
+            Self.removeScanFile(at: outputURL)
             FileManager.default.createFile(atPath: outputURL.path, contents: nil)
-            let handle = try? FileHandle(forWritingTo: outputURL)
+            // 출력 파일을 열지 못한 채 실행하면 TIFF 가 플러그인의 stdout(NDJSON)을 물려받는다.
+            guard let handle = try? FileHandle(forWritingTo: outputURL) else {
+                cont.resume(throwing: ScannerError(.ioFailure, "scan 출력 파일을 만들 수 없습니다."))
+                return
+            }
             proc.standardOutput = handle
             let errPipe = Pipe()
             proc.standardError = errPipe
@@ -358,7 +383,7 @@ extension SANEBackend {
                 }
                 let watchdogResult = watchdog.finish()
                 stderrReadLock.unlock()
-                try? handle?.close()
+                try? handle.close()
                 // 프로세스 추적 해제 — 좀비 방지.
                 self?.clearCurrentProcess(p)
                 // 스캔은 언제나 장치를 연다 → 종료 시 libusb 주소가 바뀐 것으로 본다.
@@ -406,7 +431,7 @@ extension SANEBackend {
                 }
             } catch {
                 _ = watchdog.finish()
-                try? handle?.close()
+                try? handle.close()
                 cont.resume(throwing: error)
             }
         }
@@ -465,8 +490,25 @@ extension SANEBackend {
         return min(max(percent / 100, 0), 1)
     }
 
+    /// 오류 문구에 쓸 stderr 에서 진행률 레코드를 뺀다. 레코드가 없으면 그대로 돌려준다.
+    static func withoutProgressRecords(_ text: String) -> String {
+        let pattern = #"(?i)progress\s*:?\s*(?:\([^)]*\)|[0-9]{1,3}(?:[\.,][0-9]+)?\s*%)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              scanimageProgressRecordCount(in: text) > 0 else { return text }
+        let stripped = regex.stringByReplacingMatches(
+            in: text,
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: ""
+        )
+        return stripped
+            .split(whereSeparator: \.isNewline)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .joined(separator: "\n")
+    }
+
     func takeStderr() -> String {
-        let s = stderrBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = Self.withoutProgressRecords(stderrBuffer)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         stderrBuffer = ""
         lastStderr = s
         return s

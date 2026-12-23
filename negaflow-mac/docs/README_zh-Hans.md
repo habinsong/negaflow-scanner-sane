@@ -64,6 +64,7 @@ Epson 红外通道、OpticFilm 黑白扫描和 OpticFilm 8200i SE 能用的就�
 | Coolscan 深度列表 | 修正上游 `coolscan2`/`coolscan3` 的分配 |
 | `epson2` 扫描高度 | 修正 Epson 平板报告的扫描高度 |
 | `epson2` 红外 | 解除 `SANE_FRAME_IR` 限制，让 Epson 胶片平板能出红外通道 |
+| `epson2` 的 Perfection V500 Photo | 从已安装的 ICA 驱动中加载 Epson 解释器，让 V500 Photo 可以扫描 |
 | OpticFilm Gray | 让 OpticFilm 8100 和 7400 v2 能完成 Gray 扫描 |
 | OpticFilm 上游回移 | 引入 1.4.0 之后 SANE `genesys` 的工作：OpticFilm 8200i SE（`07b3:1825`，GL128）以及 7400 v1、7600i v1 的修正 |
 
@@ -88,12 +89,12 @@ brew install sane-backends
 scanimage -L
 ```
 
-然后从源码构建插件，或者用发布 ZIP 安装。
+然后从源码构建插件。`install.sh` 会构建并放入 negaflow 的插件文件夹。
 
 ```bash
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane
-swift build -c release
+cd negaflow-scanner-sane/negaflow-mac
+./install.sh
 ```
 
 ## 找不到扫描仪时
@@ -104,8 +105,10 @@ swift build -c release
 4. **有没有别的程序占着。** 关掉 VueScan 或厂商的工具。
 
 ```bash
-/usr/local/bin/negaflow-scanner-sane detect
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" detect
 ```
+
+把 `detect` 换成 `diagnose`，会打印插件版本和所用的 `scanimage`。报告问题时请附上这段输出。
 
 ## 验证过的设备
 
@@ -120,6 +123,7 @@ swift build -c release
 ## 构建与检查
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -129,6 +133,7 @@ swift build -c release
 不复现扫描仪马达、光学系统、USB 传输和最终画质。
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```

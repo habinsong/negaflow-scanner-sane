@@ -34,6 +34,13 @@ struct AnyEncodable: Encodable {
     func encode(to encoder: Encoder) throws { try encodeFunc(encoder) }
 }
 
+/// 다른 프로세스가 스캔 중이면 장치를 여는 조회를 시작하지 않는다.
+private func failIfScanningElsewhere(_ command: String) {
+    guard ScannerUseLock.isScanInProgress() else { return }
+    let error = ScannerError(.busy, "다른 스캔이 진행 중이라 스캐너를 열지 않았습니다.")
+    fail("\(command) 실패: \(error.localizedDescription)")
+}
+
 private struct ScanRequestEnvelope: Decodable {
     var protocolVersion: Int?
     var requestID: UUID?
@@ -62,7 +69,8 @@ private final class ProtocolV2Emitter: @unchecked Sendable {
         irPath: String? = nil,
         hasInfrared: Bool? = nil,
         warnings: [String]? = nil,
-        appliedOptions: PluginAppliedScanOptionsV2? = nil
+        appliedOptions: PluginAppliedScanOptionsV2? = nil,
+        infraredFailure: String? = nil
     ) {
         lock.lock()
         defer { lock.unlock() }
@@ -81,7 +89,8 @@ private final class ProtocolV2Emitter: @unchecked Sendable {
             irPath: irPath,
             hasInfrared: hasInfrared,
             warnings: warnings,
-            appliedOptions: appliedOptions
+            appliedOptions: appliedOptions,
+            infraredFailure: infraredFailure
         )
         nextSequence += 1
         guard let data = try? JSONEncoder().encode(event) else { return }
@@ -102,7 +111,7 @@ private func installScanCancellationForwarders(
         )
         source.setEventHandler {
             Task {
-                await backend.cancelScan()
+                await backend.requestTermination()
             }
         }
         source.resume()
@@ -117,6 +126,7 @@ let cancellationForwarders = installScanCancellationForwarders(backend: backend)
 
 switch subcommand {
 case "detect":
+    failIfScanningElsewhere("detect")
     // 과거 버전이 공용 dll.conf에서 끈 백엔드만 되살린다. 사용자·배포판 주석은 보존한다.
     if SaneConfigTuner.hasLegacyFiltering {
         let result = SaneConfigTuner.recoverLegacyFiltering()
@@ -140,9 +150,10 @@ case "detect":
 
 case "capabilities":
     guard arguments.count > 2 else { fail("usage: capabilities <deviceId>") }
+    failIfScanningElsewhere("capabilities")
     do {
         let requestData = isatty(FileHandle.standardInput.fileDescriptor) == 0
-            ? FileHandle.standardInput.readDataToEndOfFile()
+            ? readOptionalInput(descriptor: FileHandle.standardInput.fileDescriptor, timeout: 5)
             : Data()
         let request = try? JSONDecoder().decode(PluginCapabilityRequest.self, from: requestData)
         let expectedIdentity = request.flatMap { request -> SANEBackend.DeviceIdentity? in
@@ -217,6 +228,12 @@ case "scan":
         emitter.emit(type: "error", message: error.localizedDescription)
         exit(1)
     }
+    guard let useLock = ScannerUseLock.forScan(scannerID: options.scannerID) else {
+        let error = ScannerError(.busy, "이 스캐너를 이미 다른 스캔이 쓰고 있습니다.")
+        emitter.emit(type: "error", message: error.localizedDescription)
+        exit(1)
+    }
+    defer { useLock.release() }
     let onProgress: @Sendable (ScanProgress) -> Void = { p in
         emitter.emit(
             type: "progress",
@@ -232,9 +249,16 @@ case "scan":
         guard result.rawFileURL.path == wire.outputPath,
               result.resolution.dpi == wire.resolutionDPI,
               result.bitDepth.rawValue == wire.bitDepth,
-              result.hasInfraredChannel == wire.infrared else {
+              result.hasInfraredChannel == wire.infrared
+                || (wire.infrared && result.infraredFailure != nil) else {
             throw ScannerError(.ioFailure, "scan 결과가 protocol v2 요청/적용 계약과 일치하지 않습니다.")
         }
+        // 적외선을 얻지 못했으면 적용값도 false다. 사유는 `infraredFailure`로 알린다.
+        var appliedOptions = PluginAppliedScanOptionsV2(
+            request: wire,
+            appliedScanArea: result.appliedScanArea
+        )
+        if result.infraredFailure != nil { appliedOptions.infrared = false }
         emitter.emit(
             type: "result",
             width: result.width,
@@ -245,15 +269,19 @@ case "scan":
             irPath: result.infraredFileURL?.path,
             hasInfrared: result.hasInfraredChannel,
             warnings: result.warnings.isEmpty ? nil : result.warnings,
-            appliedOptions: PluginAppliedScanOptionsV2(
-                request: wire,
-                appliedScanArea: result.appliedScanArea
-            )
+            appliedOptions: appliedOptions,
+            infraredFailure: result.infraredFailure
         )
     } catch {
         emitter.emit(type: "error", message: error.localizedDescription)
         exit(1)
     }
+
+case "version", "--version":
+    print(pluginVersionString)
+
+case "diagnose":
+    emitLine(await backend.diagnostics())
 
 case "repair-sane-config", "tune-sane":
     // tune-sane은 기존 자동화 호환 별칭이다. 두 명령 모두 과거 negaflow 주석만 복구한다.
@@ -275,6 +303,8 @@ default:
       negaflow-scanner-sane repair-sane-config (과거 negaflow가 비활성화한 백엔드 복구)
       negaflow-scanner-sane tune-sane          (repair-sane-config 호환 별칭)
       negaflow-scanner-sane restore-sane       (최초 백업으로 전체 복구)
+      negaflow-scanner-sane version            (플러그인 버전)
+      negaflow-scanner-sane diagnose           (버전과 scanimage 위치, 장치는 열지 않음)
     """
     FileHandle.standardError.write(Data((help + "\n").utf8))
 }

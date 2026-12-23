@@ -29,14 +29,20 @@ sudo rm -rf /Library/Developer/CommandLineTools
 xcode-select --install
 ```
 
-An outdated installation keeps `git`, so a file check treats it as present. The installer looks for
-the SDK of the running macOS instead and stops before installing anything.
+An outdated installation keeps `git`, so a file check treats it as present. The installer does not guess
+from files: Homebrew reports outdated tools itself while installing, and the installation stops there.
 
 Homebrew is not a prerequisite. The package carries the official signed Homebrew installer and runs
 it only when `brew` is missing. An existing installation is used as it is.
 
 The `mac26` package builds SANE 1.4.0 from source, so it takes a few minutes and the progress bar
 cannot follow the build. The `mac14` package installs a prebuilt bottle and finishes quickly.
+
+### On Windows
+
+The installer writes `%TEMP%\negaflow-scanner-sane-install.log` and leaves a copy as `install.log` in
+the plugin folder. It does not install into a folder that already holds other files, and changes nothing
+there.
 
 ## No scanner found
 
@@ -100,6 +106,16 @@ A report is only useful with the macOS version, the Mac model, `scanimage --vers
 `brew list --versions sane-backends sane-backends-negaflow`, the scanner model, and the output of
 the three steps above.
 
+The plugin's `diagnose` command, run like `detect` in step 1, prints the plugin version and the `scanimage`
+path it uses.
+
+## A scan is refused
+
+| Message | Meaning | What to do |
+|---|---|---|
+| `다른 스캔이 진행 중이라 스캐너를 열지 않았습니다` | Another scan is running, so the scanner was not opened | Wait for it to finish, or cancel it |
+| `요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다` | The pixels would exceed 4 GB, more than the TIFF from `scanimage` can describe | Lower the resolution or the scan area |
+
 ## SANE configuration
 
 The patched keg uses its own `etc/sane.d` and does not modify a stock Homebrew `dll.conf`. `detect`
@@ -107,7 +123,7 @@ repairs backend lines disabled by an older negaflow plugin on its own, while pre
 and user comments. You can run the same repair manually:
 
 ```bash
-.build/release/negaflow-scanner-sane repair-sane-config
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" repair-sane-config
 ```
 
 If a legacy `dll.conf.negaflow-backup` exists, the following command replaces the whole current file
@@ -115,5 +131,5 @@ with that backup. Changes made after the backup are reverted too, so use it only
 above is not enough:
 
 ```bash
-.build/release/negaflow-scanner-sane restore-sane
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" restore-sane
 ```

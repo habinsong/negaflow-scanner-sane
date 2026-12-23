@@ -1,0 +1,122 @@
+--- a/sanei/sanei_usb.c
++++ b/sanei/sanei_usb.c
+@@ -256,6 +256,8 @@
+ #endif /* HAVE_LIBUSB */
+ #ifdef _WIN32
+   HANDLE usbscan_handle;
++  /* set once a transfer hit the driver timeout, cleared on open */
++  int usbscan_stalled;
+   SANE_Int usbscan_bcd_device;
+   /* Interface path from SetupAPI.  The device is opened through this,
+      never through a rebuilt name carrying the usbscan number: that number
+@@ -1516,18 +1518,56 @@
+  */
+ static int usbscan_timeout_ms = 30 * 1000;
+ 
++/** how long a call runs when the driver's own timeout ends it
++ *
++ * usbscan.sys gives a transfer two minutes and ignores IOCTL_SET_TIMEOUT, so
++ * the time a call took is the only evidence that it ran into that limit.  The
++ * margin below two minutes covers timer granularity.
++ */
++#define USBSCAN_DRIVER_TIMEOUT_MS (110 * 1000)
++
++/** fail the handle once a transfer has run into the driver timeout
++ *
++ * After such a timeout the driver reports success for later requests while
++ * handing back the request structure, so nothing read from this handle can be
++ * trusted any more.
++ */
++static int
++usbscan_note_stall (SANE_Int dn, ULONGLONG started)
++{
++  if (GetTickCount64 () - started >= USBSCAN_DRIVER_TIMEOUT_MS)
++    {
++      DBG (1, "%s: a transfer ran into the driver timeout; failing this "
++	   "handle until it is reopened\n", __func__);
++      devices[dn].usbscan_stalled = 1;
++    }
++  if (!devices[dn].usbscan_stalled)
++    return 0;
++  SetLastError (ERROR_SEM_TIMEOUT);
++  return 1;
++}
++
+ /** a bulk transfer on the data pipes
+  *
+  * usbscan.sys picks the pipe from the direction: ReadFile is the bulk IN
+  * pipe and WriteFile the bulk OUT one.
+  */
+ static BOOL
+-usbscan_bulk (HANDLE handle, void *buffer, DWORD size, DWORD * transferred,
++usbscan_bulk (SANE_Int dn, void *buffer, DWORD size, DWORD * transferred,
+ 	      int reading)
+ {
+-  return reading
++  HANDLE handle = devices[dn].usbscan_handle;
++  ULONGLONG started = GetTickCount64 ();
++  BOOL ok;
++
++  if (usbscan_note_stall (dn, started))
++    return FALSE;
++  ok = reading
+     ? ReadFile (handle, buffer, size, transferred, NULL)
+     : WriteFile (handle, buffer, size, transferred, NULL);
++  if (usbscan_note_stall (dn, started))
++    return FALSE;
++  return ok;
+ }
+ 
+ /** whether the still-image driver already owns this vendor/product
+@@ -1712,6 +1752,7 @@
+   usbscan_io_block_ex block;
+   unsigned char *bounce = NULL;
+   DWORD returned = 0;
++  ULONGLONG started;
+   int reading = (rtype & USB_DIR_IN) != 0;
+ 
+   if ((rtype & (0x03 << 5)) != USB_TYPE_VENDOR
+@@ -1744,10 +1785,13 @@
+   block.bmRequestType = (unsigned char) rtype;
+   block.fTransferDirectionIn = (unsigned char) (reading ? 1 : 0);
+ 
+-  if (!DeviceIoControl (devices[dn].usbscan_handle,
+-			USBSCAN_IOCTL_SEND_USB_REQUEST, &block,
+-			sizeof (block), bounce, (DWORD) len, &returned,
+-			NULL))
++  started = GetTickCount64 ();
++  if (usbscan_note_stall (dn, started)
++      || !DeviceIoControl (devices[dn].usbscan_handle,
++			   USBSCAN_IOCTL_SEND_USB_REQUEST, &block,
++			   sizeof (block), bounce, (DWORD) len, &returned,
++			   NULL)
++      || usbscan_note_stall (dn, started))
+     {
+       DBG (1, "%s: request 0x%02x failed, error %lu\n", __func__, req,
+ 	   (unsigned long) GetLastError ());
+@@ -3299,6 +3343,7 @@
+ 	    return SANE_STATUS_DEVICE_BUSY;
+ 	  return SANE_STATUS_INVAL;
+ 	}
++      devices[devcount].usbscan_stalled = 0;
+     }
+ #endif /* _WIN32 */
+   else if (devices[devcount].method == sanei_usb_method_scanner_driver)
+@@ -3898,7 +3943,7 @@
+     {
+       DWORD transferred = 0;
+ 
+-      if (usbscan_bulk (devices[dn].usbscan_handle, buffer, (DWORD) *size,
++      if (usbscan_bulk (dn, buffer, (DWORD) *size,
+ 			&transferred, 1))
+ 	read_size = (ssize_t) transferred;
+       else
+@@ -4250,7 +4295,7 @@
+     {
+       DWORD transferred = 0;
+ 
+-      if (usbscan_bulk (devices[dn].usbscan_handle, (void *) buffer,
++      if (usbscan_bulk (dn, (void *) buffer,
+ 			(DWORD) *size, &transferred, 0))
+ 	write_size = (ssize_t) transferred;
+       else

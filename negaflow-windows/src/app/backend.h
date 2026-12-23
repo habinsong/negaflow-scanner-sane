@@ -66,6 +66,8 @@ struct ScanOutcome {
     std::optional<std::filesystem::path> infraredPath;
     std::vector<std::string> warnings;
     sane::ScanArea appliedScanArea{};
+    /// 적외선을 요청했지만 컬러 결과만 돌려줄 때의 사유(그 밖에는 없다).
+    std::optional<std::string> infraredFailure;
 };
 
 /// capability 조회 결과.
@@ -81,6 +83,9 @@ public:
 
     /// 실행 파일을 찾지 못했으면 그 이유. 모든 명령이 이것을 먼저 본다.
     [[nodiscard]] const ScanimageLocation& location() const noexcept { return location_; }
+
+    /// `scanimage --version`. 장치를 열지 않는다.
+    [[nodiscard]] sane::ValidationResult scanimageVersion(std::string* out);
 
     /// 탐색 과정에서 붙은 경고. result 이벤트의 `warnings` 에 실린다.
     [[nodiscard]] const std::vector<std::string>& startupWarnings() const noexcept {
@@ -107,6 +112,9 @@ private:
     };
 
     // --- scanimage 실행 -----------------------------------------------------
+
+    /// 다른 프로세스가 스캔 중이면 `busy` 오류.
+    [[nodiscard]] static sane::ValidationResult busyElsewhere();
 
     [[nodiscard]] sane::ValidationResult runScanimage(const std::vector<std::string>& args,
                                                       bool ownedByScanSession,
@@ -221,18 +229,23 @@ private:
                                                        const ProgressCallback& progress,
                                                        ScanOutcome* out);
 
-    void acquireInfraredPass(const sane::ScanOptions& options,
-                             const ResolvedMedia& resolved,
-                             const std::filesystem::path& mainOutputPath,
-                             const ProgressCallback& progress,
-                             std::optional<std::filesystem::path>* outPath,
-                             std::vector<std::string>* warnings);
+    /// IR 실패는 오류가 아니라 `failure` 로 돌려준다. 취소만 오류다.
+    [[nodiscard]] sane::ValidationResult acquireInfraredPass(
+        const sane::ScanOptions& options,
+        const ResolvedMedia& resolved,
+        const std::filesystem::path& mainOutputPath,
+        double startProgress,
+        const ProgressCallback& progress,
+        std::optional<std::filesystem::path>* outPath,
+        std::optional<std::string>* failure,
+        std::vector<std::string>* warnings);
 
     [[nodiscard]] sane::ValidationResult validateScanArtifacts(
         const sane::ScanOptions& options,
         const ResolvedMedia& resolved,
         const std::filesystem::path& outputPath,
-        const std::optional<std::filesystem::path>& infraredFile,
+        std::optional<std::filesystem::path> infraredFile,
+        std::optional<std::string> infraredFailure,
         std::vector<std::string> warnings,
         ScanOutcome* out);
 
@@ -240,6 +253,8 @@ private:
 
     ScanimageLocation location_;
     process::ProcessOwnership& ownership_;
+    /// 적외선 패스가 실패해도 컬러 결과를 돌려줄 것인가(`NEGAFLOW_ACCEPT_IR_FAILURE=1`).
+    bool acceptsInfraredFailure_ = false;
     std::wstring environmentBlock_;
 
     process::Command command_ = process::Command::Other;

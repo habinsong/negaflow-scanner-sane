@@ -67,6 +67,7 @@ scans and the OpticFilm 8200i SE work. These patches go in.
 | Coolscan depth list | Fixes the upstream `coolscan2` and `coolscan3` allocation |
 | `epson2` scan height | Corrects the scan height Epson flatbeds report |
 | `epson2` infrared | Lifts the `SANE_FRAME_IR` block so Epson film flatbeds can produce an infrared pass |
+| `epson2` Perfection V500 Photo | Loads Epson's interpreter from the installed ICA driver so the V500 Photo can scan |
 | OpticFilm Gray | Lets an OpticFilm 8100 or 7400 v2 finish a Gray scan |
 | OpticFilm upstream backport | Brings in SANE's `genesys` work after 1.4.0: the OpticFilm 8200i SE (`07b3:1825`, GL128) and corrections for the 7400 v1 and 7600i v1 |
 
@@ -99,12 +100,12 @@ brew install sane-backends
 scanimage -L
 ```
 
-Then build the plugin from source, or install it from the release ZIP.
+Then build the plugin from source. `install.sh` builds it and puts it in negaflow's plugin folder.
 
 ```bash
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane
-swift build -c release
+cd negaflow-scanner-sane/negaflow-mac
+./install.sh
 ```
 
 ## When no scanner shows up
@@ -121,8 +122,11 @@ Work through these in order.
 You can also watch the plugin look for scanners itself.
 
 ```bash
-/usr/local/bin/negaflow-scanner-sane detect
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" detect
 ```
+
+`diagnose` in place of `detect` prints the plugin version and the `scanimage` it uses. Include that
+output when you report a problem.
 
 ## Devices that have been checked
 
@@ -137,6 +141,7 @@ A scanner missing from the list is not known to fail, it just has not been check
 ## Building and checking
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -149,6 +154,7 @@ optics, USB transfer, or final image quality.
 For releases and installers:
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```

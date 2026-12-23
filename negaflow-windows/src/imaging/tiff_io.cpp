@@ -303,6 +303,19 @@ std::optional<FloatBitmap> loadScannerTIFF(const std::filesystem::path& path) {
     return out;
 }
 
+namespace {
+
+/// rename 하지 못하고 빠져나간 임시 파일을 남기지 않는다. 성공하면 지울 것이 없다.
+struct PartialFile {
+    const std::filesystem::path& path;
+    ~PartialFile() {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+};
+
+}  // namespace
+
 bool writeRGB16TIFF(std::span<const std::uint16_t> pixels,
                     int width,
                     int height,
@@ -314,6 +327,7 @@ bool writeRGB16TIFF(std::span<const std::uint16_t> pixels,
     // 같은 디렉터리에 임시 이름으로 쓴다 — 다른 볼륨이면 rename 이 원자적이지 않다.
     std::filesystem::path temporary = path;
     temporary += ".partial";
+    const PartialFile partial{temporary};
 
     {
         const TiffHandle tif = openWrite(temporary);
@@ -357,11 +371,7 @@ bool writeRGB16TIFF(std::span<const std::uint16_t> pixels,
 
     std::error_code ec;
     std::filesystem::rename(temporary, path, ec);
-    if (ec) {
-        std::filesystem::remove(temporary, ec);
-        return false;
-    }
-    return true;
+    return !ec;
 }
 
 bool writeGray16TIFF(std::span<const std::uint16_t> pixels,
@@ -375,6 +385,7 @@ bool writeGray16TIFF(std::span<const std::uint16_t> pixels,
     // 같은 디렉터리에 임시 이름으로 쓴다 — 다른 볼륨이면 rename 이 원자적이지 않다.
     std::filesystem::path temporary = path;
     temporary += ".partial";
+    const PartialFile partial{temporary};
 
     {
         const TiffHandle tif = openWrite(temporary);
@@ -418,11 +429,7 @@ bool writeGray16TIFF(std::span<const std::uint16_t> pixels,
 
     std::error_code ec;
     std::filesystem::rename(temporary, path, ec);
-    if (ec) {
-        std::filesystem::remove(temporary, ec);
-        return false;
-    }
-    return true;
+    return !ec;
 }
 
 std::pair<int, int> imageSize(const std::filesystem::path& path) {

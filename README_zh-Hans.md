@@ -76,8 +76,8 @@ SANE 支持的胶片扫描仪基本都能用。麻烦的是同一个产品名下
 [COPYING](COPYING)。
 
 安装程序还包含所附 Homebrew 组件，以及 Coolscan 版在用户 Mac 上构建的修补版 SANE 源码的
-[第三方声明](THIRD_PARTY_NOTICES.md)。同版本插件的完整源代码归档会在发布 ZIP 内及同一发布位置
-提供，同时也包含在 PKG 安装内容和 DMG 中。
+[第三方声明](THIRD_PARTY_NOTICES.md)。同版本插件的完整源代码归档随每个版本一起
+发布，同时也包含在 PKG 安装内容和 DMG 中。
 
 negaflow 主程序是独立的 Apache-2.0 项目。产品名和扫描仪名称仅用于标识兼容或测量目标，相关权利归
 各自所有者。

@@ -64,6 +64,8 @@ zurückgenommen werden soll. Nehmen Sie ihn zurück, geht Windows auf den vorher
 zurück. Überspringen Sie es, bleibt der Pfad. In beiden Fällen bleiben negaflow und Ihre
 Fotos unberührt.
 
+Entfernt werden nur die installierten Dateien. Was Sie selbst in den Plug-in-Ordner gelegt haben, bleibt.
+
 ## Wenn kein Scanner auftaucht
 
 Der Reihe nach.
@@ -84,6 +86,8 @@ Wenn er immer noch fehlt, können Sie dem Plug-in beim Suchen zusehen.
 
 Ein gefundenes Gerät kommt als JSON zurück. Eine leere Liste heißt, dass SANE es nicht
 gesehen hat. Eine Fehlermeldung sagt Ihnen, woran es lag.
+
+`diagnose` anstelle von `detect` gibt die Version des Plug-ins und das verwendete `scanimage.exe` aus. Fügen Sie diese Ausgabe einer Fehlermeldung bei.
 
 ## Wenn ein Scan mittendrin stehen bleibt
 
@@ -107,21 +111,30 @@ durchaus laufen, er wurde nur nicht geprüft.
 
 ```powershell
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane\negaflow-windows
+cd negaflow-scanner-sane
 
-cmake --preset x64-release
-cmake --build --preset x64-release
-ctest --preset x64-release --output-on-failure
+cmake -S negaflow-windows -B build -A x64 `
+  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Sie brauchen Visual Studio 2022 und CMake 3.28 oder neuer.
+Sie brauchen Visual Studio 2022 oder neuer, CMake 3.25 oder neuer und vcpkg (`VCPKG_ROOT` setzen).
 
 Für das Installationsprogramm:
 
-Laden Sie das Windows-Quellarchiv von [v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) herunter und geben Sie den entpackten Ordner `source/plugin-dependencies` an. `C:\source\plugin-dependencies` ist ein Beispielpfad. Das Skript gleicht die Quellen von TIFF, zlib und RapidJSON mit den installierten vcpkg-Versionen ab. Es sammelt auch das ursprüngliche SANE-Archiv sowie Quellpakete und vollständige Lizenztexte aller mitgelieferten DLLs. Fehlende Quellen oder abweichende Versionen stoppen die Paketierung. MSYS2 muss `zstd` bereitstellen.
+Die Paketierung braucht ein Verzeichnis mit den Quellen der statisch gelinkten Bibliotheken TIFF, zlib und RapidJSON. Laden Sie das Windows-Quellarchiv von [v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) herunter und geben Sie den entpackten Ordner `source/plugin-dependencies` an; `C:\source\plugin-dependencies` unten ist ein Beispielpfad. Das Skript gleicht diese Quellen mit den installierten vcpkg-Versionen ab. Es sammelt auch das ursprüngliche SANE-Archiv sowie Quellpakete und vollständige Lizenztexte aller mitgelieferten DLLs. Fehlende Quellen oder abweichende Versionen stoppen die Paketierung. MSYS2 muss `zstd` bereitstellen.
 
 ```powershell
-.\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+.\negaflow-windows\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+```
+
+Weichen die installierten Versionen von denen in diesem Ordner ab, stellen Sie zuerst einen neuen zusammen. Das Skript übernimmt die Archive und Rezepte, die vcpkg für Ihren Build geholt hat, und die NSIS-Quelle aus dem vorherigen Ordner; es lädt nichts herunter.
+
+```powershell
+py -3 .\negaflow-windows\scripts\collect-plugin-sources.py --installed .\build\vcpkg_installed `
+  --previous C:\source\plugin-dependencies --output C:\source\plugin-dependencies-new
 ```
 
 ## Verwandte Dokumente

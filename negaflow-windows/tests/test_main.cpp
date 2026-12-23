@@ -36,6 +36,13 @@
 #include "process/cancel.h"
 #include "process/child.h"
 #include "process/watchdog.h"
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 #ifdef NEGAFLOW_HAVE_LIBTIFF
 #include "imaging/tiff_io.h"
@@ -858,6 +865,20 @@ void testValidatePassesGoodRequest() {
     CHECK_EQ(validateOf(kGenesysDump, o, "film scanner"), std::string("ok"));
 }
 
+void testValidateRejectsOutputsOverFourGibibytes() {
+    using namespace negaflow::sane;
+    const auto o = makeOpts("sane-genesys:libusb:1:2", 7200, BitDepth::Sixteen,
+                            FilmType::ColorNegative, ScanArea{0.0, 0.0, 216.0, 297.0}, false);
+    const char* dump =
+        "    --mode Color|Gray [Color]\n"
+        "    --source Transparency Adapter [Transparency Adapter]\n"
+        "    --depth 8|16 [16]\n"
+        "    --resolution 7200dpi [7200]\n"
+        "    -x 1..216mm [216]\n"
+        "    -y 1..297mm [297]\n";
+    CHECK(validateOf(dump, o, "film scanner").find("4GB") != std::string::npos);
+}
+
 void testValidateRejectsInexactResolution() {
     using namespace negaflow::sane;
     // **스냅하지 않는다.** 2000dpi 는 목록에 없으므로 거부다.
@@ -1314,7 +1335,7 @@ void testIsSafeDeviceName() {
 void testBudgetCeilings() {
     using namespace negaflow::process;
     // 본체가 정한 상한
-    CHECK(hostCeiling(Command::Detect) == std::chrono::milliseconds{90'000});
+    CHECK(hostCeiling(Command::Detect) == std::chrono::milliseconds{15'000});
     CHECK(hostCeiling(Command::Capabilities) == std::chrono::milliseconds{180'000});
     CHECK(hostCeiling(Command::Scan) == std::chrono::milliseconds{7'200'000});
 
@@ -1336,23 +1357,23 @@ void testBudgetCountdown() {
     // 시작 시점에는 예산이 통째로 남는다
     const auto r0 = b.remaining(t0);
     CHECK(r0.has_value());
-    if (r0) CHECK(*r0 == std::chrono::milliseconds{75'000});
+    if (r0) CHECK(*r0 == std::chrono::milliseconds{13'000});
 
     // 첫 호출은 호출당 상한(180s)이 아니라 **남은 예산**으로 잘린다
     const auto c0 = b.nextCallTimeout(t0);
     CHECK(c0.has_value());
-    if (c0) CHECK(*c0 == std::chrono::milliseconds{75'000});
+    if (c0) CHECK(*c0 == std::chrono::milliseconds{13'000});
 
-    // 50초 경과 → 25초 남음
-    const auto t50 = t0 + std::chrono::milliseconds{50'000};
-    const auto c1 = b.nextCallTimeout(t50);
+    // 8초 경과 → 5초 남음
+    const auto t8 = t0 + std::chrono::milliseconds{8'000};
+    const auto c1 = b.nextCallTimeout(t8);
     CHECK(c1.has_value());
-    if (c1) CHECK(*c1 == std::chrono::milliseconds{25'000});
+    if (c1) CHECK(*c1 == std::chrono::milliseconds{5'000});
 
     // **예산을 다 쓰면 호출하지 않는다.** 시작해도 호스트가 먼저 죽인다.
-    const auto t75 = t0 + std::chrono::milliseconds{75'000};
-    CHECK(b.exhausted(t75));
-    CHECK(!b.nextCallTimeout(t75).has_value());
+    const auto t13 = t0 + std::chrono::milliseconds{13'000};
+    CHECK(b.exhausted(t13));
+    CHECK(!b.nextCallTimeout(t13).has_value());
 
     // 초과해도 음수가 되지 않는다
     const auto t100 = t0 + std::chrono::milliseconds{100'000};
@@ -1466,6 +1487,24 @@ void testRetryGenesysFirstProgress() {
     CHECK(decideRetry("genesys", 0, 2,
                       outcomeOf(1, true, "", TimeoutKind::Stalled, false)) ==
           RetryDecision::Fail);
+}
+
+void testStderrClassification() {
+    using namespace negaflow::process;
+    CHECK(classifyStderr("scanimage: open of device x:1 failed: Invalid argument") ==
+          StderrClass::NotConnected);
+    // 옵션 거절은 연결 문제가 아니다.
+    CHECK(classifyStderr("scanimage: setting of option --mode failed (Invalid argument)") ==
+          StderrClass::IoFailure);
+    CHECK(classifyStderr("scanimage: sane_read: Device busy") == StderrClass::Busy);
+}
+
+void testStableDeviceKey() {
+    using negaflow::process::stableDeviceKey;
+    CHECK(stableDeviceKey("sane-genesys:libusb:001:004") == "sane-genesys:libusb");
+    CHECK(stableDeviceKey("sane-genesys:libusb:001:009") == "sane-genesys:libusb");
+    CHECK(stableDeviceKey("sane-epson2:libusb:001:004") == "sane-epson2:libusb");
+    CHECK(stableDeviceKey("sane-test:0") == "sane-test");
 }
 
 void testRetryStaleDevice() {
@@ -2311,7 +2350,8 @@ void testAppliedOptionsAlwaysHasTwelveKeys() {
     options.deviceID = "d";
     options.colorMode = "color";
     options.filmType = "colorNegative";
-    // hardwareExposureTime / brightnessAdjustment / contrastAdjustment 는 비어 있다.
+    // hardwareExposureTime / brightnessAdjustment / contrastAdjustment / autofocus /
+    // focusPosition 은 비어 있다.
 
     const auto text = writeJson(encodeAppliedOptions(options), KeyOrder::Sorted);
     CHECK(text.has_value());
@@ -2319,7 +2359,9 @@ void testAppliedOptionsAlwaysHasTwelveKeys() {
         CHECK(text->find("\"hardwareExposureTime\":null") != std::string::npos);
         CHECK(text->find("\"brightnessAdjustment\":null") != std::string::npos);
         CHECK(text->find("\"contrastAdjustment\":null") != std::string::npos);
-        // 키 개수를 센다 — 최상위 12개.
+        CHECK(text->find("\"autofocus\":null") != std::string::npos);
+        CHECK(text->find("\"focusPosition\":null") != std::string::npos);
+        // 키 개수를 센다 — 최상위 14개.
         int colons = 0;
         int depth = 0;
         for (size_t i = 0; i < text->size(); ++i) {
@@ -2328,7 +2370,7 @@ void testAppliedOptionsAlwaysHasTwelveKeys() {
             if (c == '}') --depth;
             if (c == ':' && depth == 1) ++colons;
         }
-        CHECK_EQ(colons, 12);
+        CHECK_EQ(colons, 14);
     }
 
     // 반대로 이벤트는 **없는 키를 쓰지 않는다.**
@@ -2996,6 +3038,9 @@ void testCliDispatchTable() {
     // tune-sane 은 별칭이다. 기존 자동화가 쓴다.
     CHECK(plan({"prog", "repair-sane-config"}).command == Subcommand::RepairSaneConfig);
     CHECK(plan({"prog", "tune-sane"}).command == Subcommand::RepairSaneConfig);
+    CHECK(plan({"prog", "version"}).command == Subcommand::Version);
+    CHECK(plan({"prog", "--version"}).command == Subcommand::Version);
+    CHECK(plan({"prog", "diagnose"}).command == Subcommand::Diagnose);
 
     const auto caps = plan({"prog", "capabilities", "genesys:libusb:001:002"});
     CHECK(caps.command == Subcommand::Capabilities);
@@ -3645,6 +3690,11 @@ void testProgressTrackerArithmetic() {
     CHECK_EQ(collector.takeStderr(), std::string("scanimage: boom"));
     CHECK_EQ(collector.takeStderr(), std::string(""));
 
+    // 오류 문구에는 진행률 레코드를 남기지 않는다.
+    ProgressTracker noisy;
+    (void)noisy.append("Progress: 10.0%\rProgress: (34/512)\rscanimage: sane_read: Device busy\n");
+    CHECK_EQ(noisy.takeStderr(), std::string("scanimage: sane_read: Device busy"));
+
     // 꼬리를 160바이트로 자르므로 오래된 레코드는 다시 매치되지 않는다.
     ProgressTracker tail;
     (void)tail.append("Progress: 10%\r");
@@ -3741,13 +3791,59 @@ void testCancellationOwnership() {
     std::uint64_t third = 0;
     CHECK(ownership.beginScanSession(&third) == SessionError::Cancelled);
 
-    // 세션이 끝나면 플래그가 지워진다 — 남으면 이후 스캔이 전부 실패한다.
+    // 취소는 내려가지 않는다. 신호가 두 실행 사이에 와도 다음 것을 띄우지 않는다.
+    CHECK(ownership.cancellationRequested());
     std::uint64_t fourth = 0;
     CHECK(ownership.beginScanSession(&fourth) == SessionError::Cancelled);
-    ownership.clearUtilityCancellation();
-    CHECK(!ownership.cancellationRequested());
-    CHECK(ownership.beginScanSession(&fourth) == SessionError::None);
-    ownership.endScanSession(fourth);
+}
+
+// GUI 호스트의 취소 통로. 호스트 쪽 이벤트를 시험이 직접 만든다.
+void testHostCancellationEvent() {
+    using negaflow::process::HostCancellationListener;
+    using negaflow::process::ProcessOwnership;
+
+    const std::wstring name =
+        L"Local\\negaflow-test-cancel-" + std::to_wstring(GetCurrentProcessId());
+    const HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, (name + L".ready").c_str());
+    CHECK(cancel != nullptr && ready != nullptr);
+    CHECK(SetEnvironmentVariableW(negaflow::process::kCancelEventVariable, name.c_str()) != 0);
+    {
+        ProcessOwnership ownership;
+        const HostCancellationListener listener{ownership};
+        CHECK(WaitForSingleObject(ready, 2'000) == WAIT_OBJECT_0);
+        CHECK(!ownership.cancellationRequested());
+        CHECK(SetEvent(cancel) != 0);
+        for (int i = 0; i < 200 && !ownership.cancellationRequested(); ++i) Sleep(10);
+        CHECK(ownership.cancellationRequested());
+    }
+    // 신호가 없으면 소멸자가 대기 스레드를 거두고 끝난다.
+    CHECK(ResetEvent(cancel) != 0);
+    {
+        ProcessOwnership ownership;
+        const HostCancellationListener listener{ownership};
+        CHECK(!ownership.cancellationRequested());
+    }
+    CHECK(SetEnvironmentVariableW(negaflow::process::kCancelEventVariable, nullptr) != 0);
+    CloseHandle(cancel);
+    CloseHandle(ready);
+}
+
+// 덧붙인 변수까지 이름순(대소문자 무시)이어야 한다.
+void testEnvironmentBlockIsSorted() {
+    const std::wstring block = negaflow::process::buildEnvironmentBlock(
+        {{L"ZZZ_NEGAFLOW_TEST", L"1"}, {L"AAA_NEGAFLOW_TEST", L"2"}});
+    std::vector<std::wstring> names;
+    for (const wchar_t* cursor = block.c_str(); *cursor != L'\0';) {
+        const std::wstring entry{cursor};
+        cursor += entry.size() + 1;
+        names.push_back(entry.substr(0, entry.find(L'=', 1)));
+    }
+    CHECK(names.size() >= 2);
+    for (std::size_t i = 1; i < names.size(); ++i) {
+        CHECK(CompareStringOrdinal(names[i - 1].c_str(), -1, names[i].c_str(), -1, TRUE) ==
+              CSTR_LESS_THAN);
+    }
 }
 
 #endif  // _WIN32
@@ -3791,6 +3887,7 @@ int main() {
     testMediaCleanImageUnreachable();
 
     testValidatePassesGoodRequest();
+    testValidateRejectsOutputsOverFourGibibytes();
     testValidateRejectsInexactResolution();
     testValidateFixedDepth();
     testValidateBackendRequirements();
@@ -3822,6 +3919,8 @@ int main() {
     testRetrySucceedsAndRejectsRounding();
     testRetryCancelNeverRetries();
     testRetryGenesysFirstProgress();
+    testStderrClassification();
+    testStableDeviceKey();
     testRetryStaleDevice();
     testAcquisitionMessages();
 
@@ -3908,6 +4007,8 @@ int main() {
     testWatchdogClassifiesTimeouts();
     testSanitizeUtf8();
     testCancellationOwnership();
+    testHostCancellationEvent();
+    testEnvironmentBlockIsSorted();
 #endif
 
     if (g_failures == 0) {

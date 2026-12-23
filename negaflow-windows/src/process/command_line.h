@@ -38,6 +38,9 @@ namespace negaflow::process {
 [[nodiscard]] std::string buildCommandLine(std::string_view executable,
                                            const std::vector<std::string>& args);
 
+/// USB 버스·주소 번호는 다시 꽂을 때마다 바뀌므로 잠금 이름에서 뺀다.
+[[nodiscard]] std::string stableDeviceKey(std::string_view scannerID);
+
 /// 장치명이 명령줄에 실려도 안전한가.
 ///
 /// SANE 장치명은 실제로는 `backend:transport:addr` 형태의 ASCII 다.

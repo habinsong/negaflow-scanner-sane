@@ -162,6 +162,18 @@ final class PluginProtocolV2Tests: XCTestCase {
         }
     }
 
+    /// 4GiB 를 넘는 TIFF 는 ImageIO 가 틀린 화소를 돌려주므로 스캔 전에 거절한다.
+    func testOutputsOverFourGibibytesAreRejectedBeforeScanning() {
+        var options = ScanOptions.strongDefault(scannerID: "sane-epson2:libusb:001:004")
+        options.resolution = Resolution(6400)
+        options.colorMode = .color
+        options.bitDepth = .sixteen
+        options.scanArea = ScanArea(widthMM: 150, heightMM: 75)
+        XCTAssertNoThrow(try SANEBackend.validateOutputSize(options))
+        options.scanArea = ScanArea(widthMM: 150, heightMM: 247)
+        XCTAssertThrowsError(try SANEBackend.validateOutputSize(options))
+    }
+
     func testExactMediaValidationAcceptsOnlyFullyReportedControls() throws {
         let dump = """
             --mode Color|Gray [Color]

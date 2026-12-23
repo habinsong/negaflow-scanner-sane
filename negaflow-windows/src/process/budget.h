@@ -6,12 +6,12 @@
 //
 // 이식 원본이 **없다.** macOS 구현에는 이 개념이 없고, 그것이 문제다.
 //
-// 호스트는 명령마다 wall-time 상한을 건다(plugin-architecture.md §11):
-//     detect 90 s / capabilities 180 s / scan 7,200 s / 그 외 60 s
+// Windows 호스트는 명령마다 wall-time 상한을 건다(ScannerPluginProcessHost.cs):
+//     detect 15 s / capabilities 180 s / scan 7,200 s / 그 외 60 s
 //
 // 그런데 macOS 플러그인은 `scanimage` **호출 하나당** 180 s 를 쓰고,
 // 한 명령이 여러 번 호출한다:
-//     detect        -f 실패 → -L 폴백           최악 360 s  vs 90 s
+//     detect        -f 실패 → -L 폴백           최악 360 s  vs 15 s
 //     capabilities  시도 3회 × (목록 + 덤프 + 재덤프)  최악 10회+ vs 180 s
 //
 // 호스트가 먼저 죽이면 **우리 오류 이벤트가 나가지 못하고** `plugin crashed`

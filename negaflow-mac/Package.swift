@@ -10,7 +10,7 @@ import PackageDescription
 //   negaflow-scanner-sane : JSON/CLI 프로토콜 어댑터(얇은 실행파일)
 let package = Package(
     name: "negaflow-scanner-sane",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     products: [
         .executable(name: "negaflow-scanner-sane", targets: ["negaflow-scanner-sane"]),
     ],
@@ -32,7 +32,8 @@ let package = Package(
         ),
         .testTarget(
             name: "SANEPluginCoreTests",
-            dependencies: ["SANEPluginCore"],
+            // 실행 파일 시험이 빌드된 바이너리를 띄우므로 실행 타깃에도 의존한다.
+            dependencies: ["SANEPluginCore", "negaflow-scanner-sane"],
             path: "Tests/SANEPluginCoreTests"
         ),
     ]

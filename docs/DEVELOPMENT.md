@@ -14,6 +14,8 @@ The executable is called with subcommands and writes JSON to standard output.
 | `repair-sane-config` | None | Re-enables only backends disabled by an older negaflow plugin |
 | `tune-sane` | None | Compatibility alias for `repair-sane-config` |
 | `restore-sane` | None | Restores the full legacy backup as a last resort |
+| `version` | None | Plugin version |
+| `diagnose` | None | Plugin version and the `scanimage` it uses, as JSON. It does not open the device |
 
 Every protocol v2 event carries `protocolVersion`, `requestID`, and an increasing `sequence`. A
 successful result contains `appliedOptions` only after the output TIFF and the applied scan settings
@@ -54,6 +56,16 @@ Example full-scan request:
 }
 ```
 
+## Cancelling and a failed infrared pass
+
+| Host signal | Effect |
+|---|---|
+| `SIGTERM` or `SIGINT` (macOS) | Cancels the command and lets `scanimage` release the scanner |
+| `NEGAFLOW_CANCEL_EVENT=Local\negaflow-…` (Windows) | Name of an event object. The plugin signals `<name>.ready` when it is listening; setting the event then cancels the command the same way |
+| `NEGAFLOW_ACCEPT_IR_FAILURE=1` | If only the infrared pass fails, the color result is returned with `hasInfrared: false`, `appliedOptions.infrared: false` and `infraredFailure` |
+
+A host that does not set `NEGAFLOW_ACCEPT_IR_FAILURE` gets an error and no files, as before.
+
 ## Requested values and failures
 
 - A requested DPI must exist in the device's list or range. It is not snapped to the nearest
@@ -67,20 +79,24 @@ Example full-scan request:
 - Preview does not silently add IR or multi-exposure.
 - Hardware multi-exposure is not simulated with brightness, contrast, or gamma.
 - A failed or mismatched result is discarded and returned as an error.
+- A request whose pixel data would exceed 4 GB is refused before scanning. The TIFF that `scanimage` writes cannot describe it.
+- While a scan runs, `detect`, `capabilities` and a second scan of the same scanner are refused as busy.
 
 ## Repository
 
 | Path | Role |
 |---|---|
-| `Sources/SANEPluginCore` | SANE discovery, capability parsing, acquisition, TIFF validation, IR, and exposure merging |
-| `Sources/negaflow-scanner-sane` | Thin JSON/CLI adapter for negaflow scanner protocol v2 |
-| `Tests/SANEPluginCoreTests` | Protocol, process, option-parser, TIFF, and virtual-scanner regression tests |
-| `Installer` | One-shot PKG distribution, installer scripts, and Installer.app resources |
-| `scripts` | Universal build, signing, packaging, installation, notarization, and release checks |
+| `negaflow-mac/Sources/SANEPluginCore` | SANE discovery, capability parsing, acquisition, TIFF validation, IR, and exposure merging |
+| `negaflow-mac/Sources/negaflow-scanner-sane` | Thin JSON/CLI adapter for negaflow scanner protocol v2 |
+| `negaflow-mac/Tests/SANEPluginCoreTests` | Protocol, process, option-parser, TIFF, and virtual-scanner regression tests |
+| `negaflow-mac/Installer` | One-shot PKG distribution, installer scripts, and Installer.app resources |
+| `negaflow-mac/scripts` | Universal build, signing, packaging, installation, notarization, and release checks |
+| `negaflow-windows` | C++ adapter for Windows with the same protocol, and its tests |
 
 ## Checks
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -90,15 +106,25 @@ The model-specific virtual scanner tests run real subprocess and TIFF contracts,
 full scan, scan area, and IR paths. They do not emulate scanner motors, optics, USB transport, or
 final image quality, and they are not proof on physical hardware.
 
+The Windows adapter is checked against the Swift code from the repository root on macOS:
+
+```bash
+bash negaflow-windows/tools/parity-check.sh
+```
+
+Some source comments cite design documents under `negaflow-windows/docs/` that were removed in commit
+`a3a1e71`. Read one with `git show a3a1e71^:<path>`.
+
 ## Release build
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 ```
 
 The script builds `arm64` and `x86_64`, combines them into a universal executable, creates a dSYM,
 signs the executable, packages the plugin, writes SHA-256 checksums, and verifies the archive.
-Output goes to `.build/release-artifacts/`.
+Output goes to `negaflow-mac/.build/release-artifacts/`.
 
 Distribution signing and notarization also need `NEGAFLOW_CODESIGN_IDENTITY`,
 `NEGAFLOW_NOTARY_KEYCHAIN_PROFILE`, and `NEGAFLOW_RELEASE_MODE=distribution`.
@@ -106,6 +132,7 @@ Distribution signing and notarization also need `NEGAFLOW_CODESIGN_IDENTITY`,
 Build the standalone one-shot PKG and DMG with:
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```
 

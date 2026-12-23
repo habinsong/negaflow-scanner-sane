@@ -82,8 +82,8 @@ Lizenzhinweis und den vollständigen Text der GNU GPL v2 in [COPYING](COPYING).
 
 Die Installer enthalten außerdem die [Hinweise zu Drittsoftware](THIRD_PARTY_NOTICES.md) für die
 enthaltene Homebrew-Komponente und, bei der Coolscan-Variante, die auf dem Mac des Benutzers gebauten
-gepatchten SANE-Quellen. Das vollständige Quellarchiv derselben Plug-in-Version wird neben dem
-Release-ZIP veröffentlicht und ist außerdem im ZIP, im PKG-Inhalt und im DMG enthalten.
+gepatchten SANE-Quellen. Das vollständige Quellarchiv derselben Plug-in-Version wird mit
+jedem Release veröffentlicht und ist im PKG-Inhalt und im DMG enthalten.
 
 negaflow ist ein getrenntes Apache-2.0-Projekt. Produkt- und Scannernamen dienen nur zur Bezeichnung
 kompatibler oder vermessener Ziele und bleiben Eigentum der jeweiligen Rechteinhaber.

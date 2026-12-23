@@ -11,7 +11,9 @@
 ; 설치는 그대로 남고, 벤더 드라이버로 이미 열리는 기계는 이 단계 없이도 동작한다.
 ;
 ; 빌드:
-;   makensis -DPAYLOAD=<payload 경로> -DVERSION=<x.y.z> negaflow-scanner-sane.nsi
+;   makensis -DPAYLOAD=<payload 경로> -DVERSION=<x.y.z>
+;            -DBIND_SCRIPT_SHA256=<usbscan-bind\install.ps1> -DBIND_INF_SHA256=<...inf>
+;            negaflow-scanner-sane.nsi
 ;
 ; 서명하지 않는다. 인증서가 없으므로 SmartScreen 경고가 뜬다 (D-1).
 ;
@@ -25,6 +27,7 @@ SetCompressor /SOLID lzma
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!include "WordFunc.nsh"
 
 !ifndef PAYLOAD
   !error "PAYLOAD 를 달라: makensis -DPAYLOAD=<경로>"
@@ -34,6 +37,13 @@ SetCompressor /SOLID lzma
 !endif
 !ifndef VERSION
   !define VERSION "0.0.0"
+!endif
+; 관리자 권한으로 실행하는 두 파일은 빌드 때의 해시와 같아야 실행한다.
+!ifndef BIND_SCRIPT_SHA256
+  !error "BIND_SCRIPT_SHA256 을 달라: usbscan-bind\install.ps1 의 SHA-256"
+!endif
+!ifndef BIND_INF_SHA256
+  !error "BIND_INF_SHA256 을 달라: usbscan-bind\negaflow-usbscan.inf 의 SHA-256"
 !endif
 
 !define APPNAME  "negaflow SANE Scanner"
@@ -108,7 +118,6 @@ VIAddVersionKey "LegalCopyright"  "GPL-2.0-or-later"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${PAYLOAD}\LICENSES\COPYING"
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -175,6 +184,13 @@ LangString SaneFinishText    ${LANG_GERMAN} "Öffnen Sie negaflow — die Scanne
 LangString SaneLicenseBottom ${LANG_GERMAN} "Diese Software wird unter GPL-2.0-or-later verteilt. Der zugehörige Quellcode liegt im Ordner source\ des Installationsverzeichnisses."
 LangString SaneFinishStar    ${LANG_GERMAN} "negaflow-scanner-sane auf GitHub mit einem Stern versehen"
 
+LangString SaneNotPluginFolder ${LANG_ENGLISH} "This folder holds files that are not part of the plug-in, so nothing was changed: $INSTDIR"
+LangString SaneNotPluginFolder ${LANG_KOREAN} "플러그인이 아닌 파일이 있는 폴더라서 아무것도 바꾸지 않았습니다: $INSTDIR"
+LangString SaneNotPluginFolder ${LANG_JAPANESE} "プラグイン以外のファイルがあるフォルダーのため、何も変更しませんでした: $INSTDIR"
+LangString SaneNotPluginFolder ${LANG_SIMPCHINESE} "该文件夹中有不属于本插件的文件，未做任何更改：$INSTDIR"
+LangString SaneNotPluginFolder ${LANG_FRENCH} "Ce dossier contient des fichiers étrangers au module ; rien n'a été modifié : $INSTDIR"
+LangString SaneNotPluginFolder ${LANG_GERMAN} "Dieser Ordner enthält fremde Dateien; es wurde nichts geändert: $INSTDIR"
+
 LangString SaneUninstallWelcomeTitle ${LANG_ENGLISH} "Remove the scanner plug-in"
 LangString SaneUninstallWelcomeText ${LANG_ENGLISH} "This removes negaflow-scanner-sane from your user profile: the adapter, the bundled SANE runtime, and its uninstall entry.$\r$\n$\r$\nnegaflow itself stays installed and keeps working without scanner controls. You will be asked once, with an administrator prompt, whether to also undo the scanner device path; declining leaves it in place."
 LangString SaneUninstallFinishTitle ${LANG_ENGLISH} "Scanner plug-in removed"
@@ -234,6 +250,39 @@ Var LogFile
 !macroend
 !define SAY "!insertmacro SAY"
 
+; --- 지우는 범위 -------------------------------------------------------------
+;
+; **이 설치 프로그램은 자기가 넣은 것만 지운다.** 폴더를 통째로 지우면 설치 위치로
+; 잘못 고른 폴더의 파일까지 사라진다. payload 의 최상위 항목이 늘면 여기에도 적는다
+; (verify-installer.ps1 이 제거 뒤 폴더가 남는지 확인한다).
+
+!macro REMOVE_OWN_FILES dir
+  RMDir /r "${dir}\sane"
+  RMDir /r "${dir}\LICENSES"
+  RMDir /r "${dir}\source"
+  RMDir /r "${dir}\usbscan-bind"
+  Delete "${dir}\${EXENAME}"
+  Delete "${dir}\manifest.json"
+  Delete "${dir}\install.log"
+  Delete "${dir}\uninstall.exe"
+  RMDir "${dir}"
+!macroend
+
+; --- 승격해 실행하는 명령 ----------------------------------------------------
+;
+; 설치 폴더는 일반 사용자가 고칠 수 있다. 그 안의 스크립트를 그대로 관리자 권한으로
+; 돌리지 않고, 관리자만 쓸 수 있는 Program Files 로 복사해 빌드 때의 해시와 대조한 뒤
+; 복사본을 실행한다. `$4` 에는 PowerShell 작은따옴표로 이스케이프한 원본 폴더를 넣는다.
+
+!macro BIND_PARAMS out arguments
+  ${WordReplace} "$INSTDIR\usbscan-bind" "'" "''" "+" $4
+  ${WordReplace} $4 "‘" "‘‘" "+" $4
+  ${WordReplace} $4 "’" "’’" "+" $4
+  ${WordReplace} $4 "‚" "‚‚" "+" $4
+  ${WordReplace} $4 "‛" "‛‛" "+" $4
+  StrCpy ${out} `-NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference='Stop';$$s='$4';$$d=Join-Path $$env:ProgramFiles ('negaflow-bind-'+[guid]::NewGuid());$$null=md $$d;try{cp (Join-Path $$s install.ps1),(Join-Path $$s negaflow-usbscan.inf) $$d;if((Get-FileHash (Join-Path $$d install.ps1)).Hash -ne '${BIND_SCRIPT_SHA256}' -or (Get-FileHash (Join-Path $$d negaflow-usbscan.inf)).Hash -ne '${BIND_INF_SHA256}'){throw 'usbscan-bind files were modified'};& (Join-Path $$d install.ps1) ${arguments} -SuccessMarkerPath (Join-Path $$s install.success)}finally{rm $$d -r -fo}"`
+!macroend
+
 ; --- 설치 -------------------------------------------------------------------
 
 Var Staging
@@ -266,14 +315,34 @@ Section "설치"
   ${LOG} "negaflow-scanner-sane ${VERSION} x64"
   ${LOG} "대상: $INSTDIR"
 
+  ; 있는 폴더는 비었거나 이 플러그인이 설치된 곳일 때만 쓴다. `/D=` 로 받은 경로도 같다.
+  ${DirState} "$INSTDIR" $0
+  ${If} $0 == 1
+    ${IfNot} ${FileExists} "$INSTDIR\manifest.json"
+    ${OrIfNot} ${FileExists} "$INSTDIR\${EXENAME}"
+      ${LOG} "플러그인이 아닌 파일이 있는 폴더다. 아무것도 바꾸지 않는다"
+      FileClose $LogFile
+      ${SAY} MB_ICONSTOP "$(SaneNotPluginFolder)"
+      SetErrorLevel 2
+      Abort "$(SaneNotPluginFolder)"
+    ${EndIf}
+  ${EndIf}
+
   StrCpy $MovedAside "0"
-  StrCpy $Staging "$INSTDIR.staging"
-  StrCpy $Backup  "$INSTDIR.previous"
+  StrCpy $Staging "$INSTDIR.negaflow-staging"
+  StrCpy $Backup  "$INSTDIR.negaflow-previous"
 
   DetailPrint "SANE 런타임을 함께 설치합니다. 관리자 권한은 필요하지 않습니다."
 
-  RMDir /r "$Staging"
-  RMDir /r "$Backup"
+  !insertmacro REMOVE_OWN_FILES "$Staging"
+  !insertmacro REMOVE_OWN_FILES "$Backup"
+  ; 앞 판이 남긴 임시 폴더. 매니페스트가 있으면 앱이 플러그인으로 읽을 수 있다.
+  ${If} ${FileExists} "$INSTDIR.staging\manifest.json"
+    !insertmacro REMOVE_OWN_FILES "$INSTDIR.staging"
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR.previous\manifest.json"
+    !insertmacro REMOVE_OWN_FILES "$INSTDIR.previous"
+  ${EndIf}
 
   ; ① 새것을 옆에 완성한다. 여기까지 실패해도 기존 설치는 그대로다.
   SetOutPath "$Staging"
@@ -292,7 +361,7 @@ Section "설치"
     ${If} ${Errors}
       ${LOG} "② 기존 설치를 치우지 못했다 — 실행 중으로 본다"
       FileClose $LogFile
-      RMDir /r "$Staging"
+      !insertmacro REMOVE_OWN_FILES "$Staging"
       ${SAY} MB_ICONSTOP "기존 설치를 교체할 수 없습니다. negaflow 를 닫고 다시 시도하십시오."
       Abort "설치를 중단했습니다."
     ${EndIf}
@@ -304,7 +373,7 @@ Section "설치"
   ClearErrors
   Rename "$Staging" "$INSTDIR"
   ${If} ${Errors}
-    RMDir /r "$Staging"
+    !insertmacro REMOVE_OWN_FILES "$Staging"
     ${If} $MovedAside == "1"
       Rename "$Backup" "$INSTDIR"
       ${LOG} "③ 실패 — 이전 상태로 되돌렸다"
@@ -317,7 +386,18 @@ Section "설치"
   ${EndIf}
   ${LOG} "③ 제자리로 옮겼다"
 
-  RMDir /r "$Backup"
+  ; 이전 설치에서 우리 파일만 지우고, 그 폴더에 더 있던 것은 새 설치 폴더로 돌려놓는다.
+  !insertmacro REMOVE_OWN_FILES "$Backup"
+  FindFirst $0 $1 "$Backup\*.*"
+  ${DoWhile} $1 != ""
+    ${If} $1 != "."
+    ${AndIf} $1 != ".."
+      Rename "$Backup\$1" "$INSTDIR\$1"
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+  RMDir "$Backup"
 
   ; --- 제거 정보 ---
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -379,8 +459,9 @@ Section "설치"
     StrCpy $2 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
     StrCpy $3 "$INSTDIR\usbscan-bind\install.success"
     Delete "$3"
+    !insertmacro BIND_PARAMS $5 "-WriteSuccessMarker"
     ClearErrors
-    ExecShellWait "runas" "$2" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\usbscan-bind\install.ps1" -WriteSuccessMarker' SW_SHOWNORMAL
+    ExecShellWait "runas" "$2" "$5" SW_SHOWNORMAL
     ${If} ${Errors}
       ${LOG} "스캐너 통로 열기를 건너뛰었다 (관리자 확인 거절 또는 실행 실패)"
       DetailPrint "스캐너 통로를 열지 못했습니다. 나중에 usbscan-bind\install.ps1 을 관리자로 실행하십시오."
@@ -413,6 +494,14 @@ SectionEnd
 ; 통째로 옮기고 지울 수 있다.
 
 Section "Uninstall"
+  ; 제거기는 자기가 놓인 폴더를 설치 폴더로 본다. 옮겨 놓고 실행했다면 손대지 않는다.
+  ${IfNot} ${FileExists} "$INSTDIR\manifest.json"
+  ${OrIfNot} ${FileExists} "$INSTDIR\${EXENAME}"
+    ${SAY} MB_ICONSTOP "$(SaneNotPluginFolder)"
+    SetErrorLevel 2
+    Abort "$(SaneNotPluginFolder)"
+  ${EndIf}
+
   ; 통로를 열었다면 되돌린다. 드라이버를 남기면 제거한 뒤에도 우리가 깔아 둔 것이
   ; 계속 스캐너를 잡고, 자체 서명 인증서가 신뢰 저장소에 영영 남는다. 지우면 Windows 가
   ; 남아 있는 최선의 드라이버(벤더 INF 등)로 되돌아간다.
@@ -425,8 +514,9 @@ Section "Uninstall"
       StrCpy $0 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
       StrCpy $1 "$INSTDIR\usbscan-bind\install.success"
       Delete "$1"
+      !insertmacro BIND_PARAMS $5 "-Uninstall -RemoveCertificate -WriteSuccessMarker"
       ClearErrors
-      ExecShellWait "runas" "$0" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\usbscan-bind\install.ps1" -Uninstall -RemoveCertificate -WriteSuccessMarker' SW_SHOWNORMAL
+      ExecShellWait "runas" "$0" "$5" SW_SHOWNORMAL
       ${IfNot} ${Errors}
         ${IfNot} ${FileExists} "$1"
           ${SAY} MB_ICONSTOP "스캐너 통로를 되돌리지 못했습니다. 관리자 PowerShell 오류를 확인하십시오."
@@ -440,7 +530,7 @@ Section "Uninstall"
 
   ; 제거도 실행 중이면 실패한다. 조용히 반쯤 지우지 않는다.
   ClearErrors
-  Rename "$INSTDIR" "$INSTDIR.removing"
+  Rename "$INSTDIR" "$INSTDIR.negaflow-removing"
   ${If} ${Errors}
     ${SAY} MB_ICONSTOP "제거할 수 없습니다. negaflow 를 닫고 다시 시도하십시오."
     Abort "제거를 중단했습니다."
@@ -451,7 +541,11 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\negaflow-scanner-sane\*.lnk"
   RMDir "$SMPROGRAMS\negaflow-scanner-sane"
 
-  RMDir /r "$INSTDIR.removing"
+  !insertmacro REMOVE_OWN_FILES "$INSTDIR.negaflow-removing"
+  ; 우리가 넣지 않은 파일이 남았으면 원래 이름으로 돌려놓는다.
+  ${If} ${FileExists} "$INSTDIR.negaflow-removing\*.*"
+    Rename "$INSTDIR.negaflow-removing" "$INSTDIR"
+  ${EndIf}
   DeleteRegKey HKCU "${REGKEY}"
 
   ; 우리가 만든 상위 폴더는 비었을 때만 지운다.

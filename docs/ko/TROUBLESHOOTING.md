@@ -29,14 +29,19 @@ sudo rm -rf /Library/Developer/CommandLineTools
 xcode-select --install
 ```
 
-낡은 설치본에도 `git`은 남아 있어서 파일 확인만으로는 설치된 것으로 잡힙니다. 설치 관리자는 대신
-실행 중인 macOS의 SDK를 찾고, 없으면 아무것도 설치하기 전에 멈춥니다.
+오래된 설치에도 `git` 은 남아 있어 파일 검사로는 설치된 것으로 보입니다. 설치 프로그램은 파일로 추측하지
+않습니다. 도구가 오래됐으면 설치 중에 Homebrew 가 직접 알리고 설치가 거기서 멈춥니다.
 
 Homebrew는 미리 깔아둘 필요가 없습니다. 패키지에 공식 서명된 Homebrew 설치본이 들어 있고 `brew`가
 없을 때만 실행합니다. 이미 설치된 Homebrew는 그대로 씁니다.
 
 `mac26` 판은 SANE 1.4.0을 소스에서 빌드하므로 몇 분이 걸리고, 진행 막대는 빌드 진행 상황을
 보여주지 못합니다. `mac14` 판은 미리 빌드된 bottle을 설치하므로 금방 끝납니다.
+
+### Windows 에서
+
+설치 프로그램은 `%TEMP%\negaflow-scanner-sane-install.log` 에 기록하고, 사본을 플러그인 폴더의
+`install.log` 로 남깁니다. 다른 파일이 이미 있는 폴더에는 설치하지 않으며 그 폴더는 바꾸지 않습니다.
 
 ## 스캐너가 보이지 않을 때
 
@@ -100,6 +105,15 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 `brew list --versions sane-backends sane-backends-negaflow`, 스캐너 모델과 위 세 단계의 출력이 함께
 필요합니다.
 
+1단계의 `detect` 처럼 `diagnose` 를 실행하면 플러그인 버전과 사용하는 `scanimage` 경로를 보여 줍니다.
+
+## 스캔이 거절될 때
+
+| 메시지 | 뜻 | 할 일 |
+|---|---|---|
+| `다른 스캔이 진행 중이라 스캐너를 열지 않았습니다` | 다른 스캔이 진행 중이라 스캐너를 열지 않았음 | 끝나기를 기다리거나 취소 |
+| `요청한 스캔은 4GB를 넘어 TIFF로 저장할 수 없습니다` | 화소 데이터가 4GB 를 넘어 `scanimage` 의 TIFF 로 적을 수 없음 | 해상도나 스캔 영역을 줄임 |
+
 ## SANE 설정
 
 패치된 keg는 자체 `etc/sane.d`를 사용하며 일반 Homebrew 설치의 `dll.conf`를 수정하지 않습니다.
@@ -107,7 +121,7 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 원래 주석 처리한 줄은 그대로 둡니다. 같은 복구를 수동으로 실행할 수도 있습니다.
 
 ```bash
-.build/release/negaflow-scanner-sane repair-sane-config
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" repair-sane-config
 ```
 
 구버전의 `dll.conf.negaflow-backup`이 남아 있다면 아래 명령으로 현재 파일 전체를 백업 시점으로
@@ -115,5 +129,5 @@ SANE_DEBUG_DLL=3 scanimage -L 2>&1 | tail -40
 사용하십시오.
 
 ```bash
-.build/release/negaflow-scanner-sane restore-sane
+"$HOME/Library/Application Support/negaflow/Plugins/sane/negaflow-scanner-sane" restore-sane
 ```

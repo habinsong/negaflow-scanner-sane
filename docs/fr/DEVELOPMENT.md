@@ -14,6 +14,8 @@ L'exécutable est appelé par sous-commandes et écrit du JSON sur la sortie sta
 | `repair-sane-config` | Aucune | Réactive uniquement les backends désactivés par une ancienne version du plugin |
 | `tune-sane` | Aucune | Alias de compatibilité de `repair-sane-config` |
 | `restore-sane` | Aucune | Restaure la sauvegarde complète historique en dernier recours |
+| `version` | Aucune | Version du module |
+| `diagnose` | Aucune | Version du module et `scanimage` utilisé, en JSON. N'ouvre pas l'appareil |
 
 Chaque événement protocol v2 contient `protocolVersion`, `requestID` et un `sequence` croissant.
 `appliedOptions` n'est renvoyé qu'après contrôle du TIFF et des réglages réellement appliqués.
@@ -54,6 +56,16 @@ Exemple de requête de numérisation complète :
 }
 ```
 
+## Annulation et échec de la passe infrarouge
+
+| Ce que fournit l'hôte | Effet |
+|---|---|
+| `SIGTERM` ou `SIGINT` (macOS) | Annule la commande et laisse `scanimage` libérer le scanner |
+| `NEGAFLOW_CANCEL_EVENT=Local\negaflow-…` (Windows) | Nom d'un objet événement. Le module signale `<nom>.ready` quand il est à l'écoute ; signaler ensuite l'événement annule la commande de la même façon |
+| `NEGAFLOW_ACCEPT_IR_FAILURE=1` | Si seule la passe infrarouge échoue, le résultat couleur est renvoyé avec `hasInfrared: false`, `appliedOptions.infrared: false` et `infraredFailure` |
+
+Un hôte qui ne définit pas `NEGAFLOW_ACCEPT_IR_FAILURE` reçoit une erreur et aucun fichier, comme avant.
+
 ## Valeurs demandées et erreurs
 
 - La résolution demandée doit exister exactement dans la liste ou la plage de l'appareil. Elle n'est
@@ -67,20 +79,24 @@ Exemple de requête de numérisation complète :
 - L'aperçu n'ajoute jamais discrètement l'IR ou la multi-exposition.
 - Brightness, contrast et gamma ne servent pas à simuler une multi-exposition matérielle.
 - Un résultat incohérent ou non vérifié est supprimé et renvoyé comme erreur.
+- Une demande dont les pixels dépasseraient 4 Go est refusée avant la numérisation. Le TIFF écrit par `scanimage` ne peut pas décrire cette taille.
+- Pendant une numérisation, `detect`, `capabilities` et une seconde numérisation du même scanner sont refusés (occupé).
 
 ## Dépôt
 
 | Chemin | Rôle |
 |---|---|
-| `Sources/SANEPluginCore` | Détection SANE, capacités, acquisition, contrôle TIFF, IR et fusion d'expositions |
-| `Sources/negaflow-scanner-sane` | Adaptateur JSON/CLI léger pour le protocole scanner negaflow v2 |
-| `Tests/SANEPluginCoreTests` | Tests du protocole, des processus, des options, des TIFF et des scanners virtuels |
-| `Installer` | Distribution PKG tout-en-un, scripts d'installation et ressources d'Installer.app |
-| `scripts` | Build Universal, signature, paquet, installation, notarisation et contrôle de publication |
+| `negaflow-mac/Sources/SANEPluginCore` | Détection SANE, capacités, acquisition, contrôle TIFF, IR et fusion d'expositions |
+| `negaflow-mac/Sources/negaflow-scanner-sane` | Adaptateur JSON/CLI léger pour le protocole scanner negaflow v2 |
+| `negaflow-mac/Tests/SANEPluginCoreTests` | Tests du protocole, des processus, des options, des TIFF et des scanners virtuels |
+| `negaflow-mac/Installer` | Distribution PKG tout-en-un, scripts d'installation et ressources d'Installer.app |
+| `negaflow-mac/scripts` | Build Universal, signature, paquet, installation, notarisation et contrôle de publication |
+| `negaflow-windows` | Adaptateur C++ pour Windows avec le même protocole, et ses tests |
 
 ## Vérifications
 
 ```bash
+cd negaflow-mac
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 swift build -c release
 .build/release/negaflow-scanner-sane detect
@@ -90,15 +106,25 @@ Les tests de scanners virtuels par modèle exécutent de vrais sous-processus et
 TIFF pour l'aperçu, la numérisation complète, les zones et l'IR. Ils ne reproduisent ni moteurs, ni
 optique, ni transport USB, ni qualité d'image finale, et ne valent donc pas preuve sur matériel réel.
 
+L'adaptateur Windows est comparé au code Swift depuis la racine du dépôt, sur macOS :
+
+```bash
+bash negaflow-windows/tools/parity-check.sh
+```
+
+Certains commentaires citent des documents de conception sous `negaflow-windows/docs/`, supprimés par le
+commit `a3a1e71`. On les lit avec `git show a3a1e71^:<chemin>`.
+
 ## Build de publication
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_RELEASE=1 ./scripts/build-release.sh
 ```
 
 Le script compile `arm64` et `x86_64`, produit un exécutable Universal, crée le dSYM, signe et
 emballe le module, écrit les sommes SHA-256 et vérifie l'archive. Les fichiers sont placés dans
-`.build/release-artifacts/`.
+`negaflow-mac/.build/release-artifacts/`.
 
 La signature de distribution et la notarisation demandent aussi `NEGAFLOW_CODESIGN_IDENTITY`,
 `NEGAFLOW_NOTARY_KEYCHAIN_PROFILE` et `NEGAFLOW_RELEASE_MODE=distribution`.
@@ -106,6 +132,7 @@ La signature de distribution et la notarisation demandent aussi `NEGAFLOW_CODESI
 Créez le PKG et le DMG tout-en-un avec :
 
 ```bash
+cd negaflow-mac
 NEGAFLOW_OVERWRITE_INSTALLER=1 ./scripts/build-installer.sh
 ```
 

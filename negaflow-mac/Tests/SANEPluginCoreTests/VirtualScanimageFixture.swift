@@ -21,6 +21,10 @@ struct VirtualSANEDevice: Sendable {
     var infraredOptionDump: String? = nil
     /// Infrared 모드 패스가 돌려줄 TIFF 크기. 본 스캔(60x40)과 다르면 재샘플링 경로를 탄다.
     var infraredPassSize: (width: Int, height: Int) = (width: 60, height: 40)
+    /// Infrared 모드 패스만 실패하게 한다.
+    var infraredPassFails = false
+    /// 획득이 끝나지 않는다. `TERM` 을 받으면 `cancelled` 파일을 남기고 끝낸다.
+    var acquisitionHangs = false
 
     var scannerID: String { "sane-\(address)" }
 
@@ -341,6 +345,9 @@ struct VirtualScanimageFixture {
           if [ "$previous" = "-d" ]; then selected_device="$argument"; fi
           previous="$argument"
         done
+        \(device.infraredPassFails
+            ? #"case " $* " in *" -A "*) ;; *"--mode Infrared"*) echo "scanimage: sane_start: Out of memory" >&2; exit 1 ;; esac"#
+            : "")
         if [ "$selected_device" = "coolscan2" ] || [ "$selected_device" = "coolscan3" ]; then
           printf 'scanimage: open of device %s failed: Invalid argument\\n' "$selected_device" >&2
           exit 1
@@ -379,6 +386,11 @@ struct VirtualScanimageFixture {
           printf 'Progress: 100%%\\r' >&2
           exit 0
         fi
+        \(device.acquisitionHangs
+            ? "trap 'echo cancelled > \(shellQuote(root.appendingPathComponent("cancelled").path)); exit 0' TERM INT\n"
+                + "echo started > \(shellQuote(root.appendingPathComponent("started").path))\n"
+                + "while :; do /bin/sleep 0.1; done"
+            : "")
         case "$args" in
           *"--source Transparency Adapter Infrared"*) source=\(shellQuote(infraredURL.path)) ;;
           *"--mode Infrared"*) source=\(shellQuote(epsonInfraredURL.path)) ;;

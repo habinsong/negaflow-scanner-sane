@@ -115,7 +115,10 @@ void removeQuietly(const std::filesystem::path& path) {
 }  // namespace
 
 Backend::Backend(ScanimageLocation location, process::ProcessOwnership& ownership)
-    : location_(std::move(location)), ownership_(ownership) {
+    : location_(std::move(location)),
+      ownership_(ownership),
+      // 알리지 않는 호스트는 적외선이 빠진 결과를 거절한다. 그때는 사유를 담은 오류로 끝낸다.
+      acceptsInfraredFailure_(environmentValue("NEGAFLOW_ACCEPT_IR_FAILURE") == "1") {
     refreshEnvironment();
 }
 
@@ -399,8 +402,19 @@ std::optional<std::string> Backend::reopenSelector(
 
 // --- detect ----------------------------------------------------------------
 
+sane::ValidationResult Backend::scanimageVersion(std::string* out) {
+    beginCommand(process::Command::Other);
+    return runScanimage({"--version"}, /*ownedByScanSession=*/false, out);
+}
+
+sane::ValidationResult Backend::busyElsewhere() {
+    if (!process::ProcessOwnership::scanRunningElsewhere()) return std::nullopt;
+    return error(ErrorCode::Busy, "다른 스캔이 진행 중이라 스캐너를 열지 않았습니다.");
+}
+
 sane::ValidationResult Backend::detect(std::vector<wire::PluginDevice>* out) {
     beginCommand(process::Command::Detect);
+    if (auto busy = busyElsewhere()) return busy;
     std::vector<sane::ListedDevice> listed;
     // **문구를 여기서 만들지 않는다.** macOS 는 `main.swift` 가
     // `fail("detect 실패: \(error.localizedDescription)")` 로 조립한다.
@@ -643,6 +657,7 @@ sane::ValidationResult Backend::capabilities(
     const std::optional<wire::DeviceIdentity>& expectedIdentity,
     CapabilityReport* out) {
     beginCommand(process::Command::Capabilities);
+    if (auto busy = busyElsewhere()) return busy;
 
     const std::string raw = stripSanePrefix(scannerID);
     if (!process::isSafeDeviceName(raw)) {
@@ -683,6 +698,10 @@ sane::ValidationResult Backend::capabilities(
         }
     }
 
+    // 위 조회는 실패를 삼키므로, 그 사이에 온 취소는 여기서 다시 확인한다.
+    if (ownership_.cancellationRequested()) {
+        return error(ErrorCode::Cancelled, "스캔이 취소되었습니다.");
+    }
     const sane::OptionDump options{dump};
     const std::string deviceType = cachedDeviceType(devname).value_or("");
 
@@ -1038,35 +1057,46 @@ std::optional<int> Backend::infraredResolutionOverride(const sane::ScanOptions& 
 // Epson Perfection V500 Photo(`GT-X770`)는 IR 을 그 모드가 받는 해상도로 읽고, 본 스캔 격자로
 // 재샘플링하며 먼지로 잰 만큼 옮긴다(imaging/infrared_regrid). 다른 장치는 지금까지처럼 IR 을
 // 본 스캔과 같은 해상도로 한 번 읽고 파일에 손대지 않는다 — V700~V850 의 IR 이 그 경로다.
-void Backend::acquireInfraredPass(const sane::ScanOptions& options,
-                                  const ResolvedMedia& resolved,
-                                  const std::filesystem::path& mainOutputPath,
-                                  const ProgressCallback& progress,
-                                  std::optional<std::filesystem::path>* outPath,
-                                  std::vector<std::string>* warnings) {
+sane::ValidationResult Backend::acquireInfraredPass(
+    const sane::ScanOptions& options,
+    const ResolvedMedia& resolved,
+    const std::filesystem::path& mainOutputPath,
+    double startProgress,
+    const ProgressCallback& progress,
+    std::optional<std::filesystem::path>* outPath,
+    std::optional<std::string>* failure,
+    std::vector<std::string>* warnings) {
+    const auto failed = [&](std::string reason) -> sane::ValidationResult {
+        warnings->push_back(reason);
+        *failure = std::move(reason);
+        return std::nullopt;
+    };
     const std::filesystem::path irPath = infraredPath(mainOutputPath);
     if (progress) {
         ProgressEvent event;
         event.phase = "scanningIR";
-        event.fraction = 0.86;
+        event.fraction = startProgress;
         event.message = "Scanning infrared";
         progress(event);
     }
     // 장치의 IR 모드가 본 스캔 해상도를 받지 않으면 가까운 해상도로 읽고 아래에서 늘린다.
     const std::optional<int> infraredDPI = infraredResolutionOverride(options, resolved);
-    // **IR 실패는 본 스캔을 무효화하지 않는다**(I-10). 경고로 보고한다.
+    // IR 실패는 여기서 오류로 올리지 않는다(I-10). 컬러 결과를 남길지는 호스트가 그런 결과를
+    // 받는지에 달렸다(`validateScanArtifacts`). 취소는 실패가 아니므로 컬러도 지우고 끝낸다.
     if (auto irError = runSingleAcquisition(options, resolved, sane::AcquisitionPass::Infrared,
-                                            irPath, std::nullopt, 0.86, 0.80, 0.96, progress,
-                                            infraredDPI)) {
+                                            irPath, std::nullopt, startProgress, startProgress,
+                                            0.96, progress, infraredDPI)) {
         removeQuietly(irPath);
-        warnings->push_back("Infrared pass failed: " + irError->description());
-        return;
+        if (ownership_.cancellationRequested() || irError->code == ErrorCode::Cancelled) {
+            removeQuietly(mainOutputPath);
+            return error(ErrorCode::Cancelled, "스캔이 취소되었습니다.");
+        }
+        return failed("Infrared pass failed: " + irError->description());
     }
     const auto [width, height] = imaging::tiffio::imageSize(irPath);
     if (width <= 0 || height <= 0) {
         removeQuietly(irPath);
-        warnings->push_back("Infrared pass produced an unreadable image; IR channel dropped.");
-        return;
+        return failed("Infrared pass produced an unreadable image; IR channel dropped.");
     }
 
     const bool regrid =
@@ -1086,18 +1116,16 @@ void Backend::acquireInfraredPass(const sane::ScanOptions& options,
             const auto tags = imaging::tiffio::readTags(irPath);
             if (!infrared || !tags || tags->bitsPerSample != 16 || tags->samplesPerPixel != 1) {
                 removeQuietly(irPath);
-                warnings->push_back(
+                return failed(
                     "Infrared pass could not be resampled: IR TIFF 를 16-bit Gray 로 읽을 수 없어 "
                     "크기를 맞추지 못했습니다.");
-                return;
             }
             const std::vector<std::uint16_t> pixels =
                 imaging::resampleInfrared(*infrared, mainWidth, mainHeight, registration);
             if (!imaging::tiffio::writeGray16TIFF(pixels, mainWidth, mainHeight, irPath)) {
                 removeQuietly(irPath);
-                warnings->push_back(
+                return failed(
                     "Infrared pass could not be resampled: IR 크기 변환 결과를 쓸 수 없습니다.");
-                return;
             }
         }
         if (resized) {
@@ -1116,13 +1144,15 @@ void Backend::acquireInfraredPass(const sane::ScanOptions& options,
         }
     }
     *outPath = irPath;
+    return std::nullopt;
 }
 
 sane::ValidationResult Backend::validateScanArtifacts(
     const sane::ScanOptions& options,
     const ResolvedMedia& resolved,
     const std::filesystem::path& outputPath,
-    const std::optional<std::filesystem::path>& infraredFile,
+    std::optional<std::filesystem::path> infraredFile,
+    std::optional<std::string> infraredFailure,
     std::vector<std::string> warnings,
     ScanOutcome* out) {
     const auto fail = [&](std::string message) {
@@ -1137,14 +1167,23 @@ sane::ValidationResult Backend::validateScanArtifacts(
         return fail(*message);
     }
     if (options.infraredEnabled) {
-        if (!infraredFile) return fail("요청한 별도 IR 채널 결과가 없습니다.");
-        imaging::tiffio::ScannedTiffMetadata infrared;
-        if (auto message = imaging::tiffio::validatedScannedTIFF(
-                *infraredFile, options.bitDepth, sane::ColorMode::Gray, &infrared)) {
-            return fail(*message);
-        }
-        if (infrared.width != metadata.width || infrared.height != metadata.height) {
-            return fail("RGB/IR TIFF 픽셀 크기가 일치하지 않습니다.");
+        if (infraredFile) {
+            imaging::tiffio::ScannedTiffMetadata infrared;
+            std::optional<std::string> rejected = imaging::tiffio::validatedScannedTIFF(
+                *infraredFile, options.bitDepth, sane::ColorMode::Gray, &infrared);
+            if (!rejected &&
+                (infrared.width != metadata.width || infrared.height != metadata.height)) {
+                rejected = "RGB/IR TIFF 픽셀 크기가 일치하지 않습니다.";
+            }
+            if (rejected) {
+                if (!acceptsInfraredFailure_) return fail(*rejected);
+                removeQuietly(*infraredFile);
+                infraredFile.reset();
+                infraredFailure = "Infrared result rejected: " + *rejected;
+                warnings.push_back(*infraredFailure);
+            }
+        } else if (!acceptsInfraredFailure_ || !infraredFailure) {
+            return fail("요청한 별도 IR 채널 결과가 없습니다.");
         }
     } else if (infraredFile) {
         return fail("요청하지 않은 IR 채널 결과가 생성됐습니다.");
@@ -1158,6 +1197,7 @@ sane::ValidationResult Backend::validateScanArtifacts(
     out->hasInfrared = infraredFile.has_value();
     out->infraredPath = infraredFile;
     out->warnings = std::move(warnings);
+    if (options.infraredEnabled && !infraredFile) out->infraredFailure = std::move(infraredFailure);
     out->appliedScanArea = sane::ScanArea{
         resolved.media.originXMM.value_or(options.scanArea.originXMM),
         resolved.media.originYMM.value_or(options.scanArea.originYMM),
@@ -1174,6 +1214,7 @@ sane::ValidationResult Backend::singlePassScan(const sane::ScanOptions& options,
                                                ScanOutcome* out) {
     std::vector<std::string> warnings = location_.warnings;
     std::optional<std::filesystem::path> infraredFile;
+    std::optional<std::string> infraredFailure;
 
     const bool separateIR =
         resolved.media.irStrategy.usesInfrared() && resolved.media.irStrategy.needsSeparatePass();
@@ -1183,15 +1224,18 @@ sane::ValidationResult Backend::singlePassScan(const sane::ScanOptions& options,
         return scanError;
     }
     if (separateIR) {
-        acquireInfraredPass(options, resolved, outputPath, progress, &infraredFile, &warnings);
+        if (auto cancelled = acquireInfraredPass(options, resolved, outputPath, 0.80, progress,
+                                                 &infraredFile, &infraredFailure, &warnings)) {
+            return cancelled;
+        }
     }
     if (resolved.media.irStrategy.kind == sane::IRStrategy::Kind::CleanImage) {
         warnings.push_back(
             "IR dust removal applied inside the SANE backend (--clean-image); no separate IR "
             "channel file.");
     }
-    return validateScanArtifacts(options, resolved, outputPath, infraredFile, std::move(warnings),
-                                 out);
+    return validateScanArtifacts(options, resolved, outputPath, std::move(infraredFile),
+                                 std::move(infraredFailure), std::move(warnings), out);
 }
 
 sane::ValidationResult Backend::multiPassScan(const sane::ScanOptions& options,
@@ -1304,9 +1348,14 @@ sane::ValidationResult Backend::multiPassScan(const sane::ScanOptions& options,
     }
 
     std::optional<std::filesystem::path> infraredFile;
+    std::optional<std::string> infraredFailure;
     if (resolved.media.irStrategy.usesInfrared()) {
         if (resolved.media.irStrategy.needsSeparatePass()) {
-            acquireInfraredPass(options, resolved, outputPath, progress, &infraredFile, &warnings);
+            // 병합 진행률(0.82)보다 뒤로 가지 않게 그 자리에서 시작한다.
+            if (auto cancelled = acquireInfraredPass(options, resolved, outputPath, 0.82, progress,
+                                                     &infraredFile, &infraredFailure, &warnings)) {
+                return cancelled;
+            }
         } else {
             warnings.push_back(
                 "Infrared skipped: this device's IR method cannot be combined with multi-exposure "
@@ -1314,8 +1363,8 @@ sane::ValidationResult Backend::multiPassScan(const sane::ScanOptions& options,
         }
     }
 
-    return validateScanArtifacts(options, resolved, outputPath, infraredFile, std::move(warnings),
-                                 out);
+    return validateScanArtifacts(options, resolved, outputPath, std::move(infraredFile),
+                                 std::move(infraredFailure), std::move(warnings), out);
 }
 
 sane::ValidationResult Backend::scan(const sane::ScanOptions& options,
@@ -1326,7 +1375,8 @@ sane::ValidationResult Backend::scan(const sane::ScanOptions& options,
     beginCommand(process::Command::Scan);
 
     std::uint64_t sessionID = 0;
-    switch (ownership_.beginScanSession(&sessionID, options.scannerID)) {
+    switch (ownership_.beginScanSession(&sessionID,
+                                        process::stableDeviceKey(options.scannerID))) {
         case process::ProcessOwnership::SessionError::None:
             break;
         case process::ProcessOwnership::SessionError::Busy:

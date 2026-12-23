@@ -20,7 +20,9 @@ std::string usageText() {
            "private SANE configuration)\n"
            "  negaflow-scanner-sane tune-sane          (repair-sane-config 호환 별칭)\n"
            "  negaflow-scanner-sane restore-sane       (no-op: this platform uses a "
-           "private SANE configuration)\n";
+           "private SANE configuration)\n"
+           "  negaflow-scanner-sane version            (플러그인 버전)\n"
+           "  negaflow-scanner-sane diagnose           (버전과 scanimage 위치, 장치는 열지 않음)\n";
 }
 
 CliPlan planCli(const std::vector<std::string>& argv, UnknownSubcommandPolicy policy) {
@@ -56,6 +58,14 @@ CliPlan planCli(const std::vector<std::string>& argv, UnknownSubcommandPolicy po
     }
     if (subcommand == "restore-sane") {
         plan.command = Subcommand::RestoreSane;
+        return plan;
+    }
+    if (subcommand == "version" || subcommand == "--version") {
+        plan.command = Subcommand::Version;
+        return plan;
+    }
+    if (subcommand == "diagnose") {
+        plan.command = Subcommand::Diagnose;
         return plan;
     }
 

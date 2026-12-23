@@ -54,6 +54,10 @@ for bitmap in welcome.bmp header.bmp; do
     [ -f "$BRANDING/$bitmap" ] || { echo "브랜딩 비트맵이 안 나왔다: $bitmap" >&2; exit 1; }
 done
 
+# 설치 프로그램이 관리자 권한으로 실행하기 전에 대조할 해시. payload 에 담긴 바이트로 잰다.
+BIND_SCRIPT_SHA256=$(sha256sum "$PAYLOAD/usbscan-bind/install.ps1" | cut -d' ' -f1)
+BIND_INF_SHA256=$(sha256sum "$PAYLOAD/usbscan-bind/negaflow-usbscan.inf" | cut -d' ' -f1)
+
 echo
 echo "설치 프로그램을 만든다 (버전 $VERSION)"
 cd "$HERE"
@@ -63,6 +67,7 @@ cd "$HERE"
 "$MAKENSIS" -V2 -INPUTCHARSET UTF8 \
          -DPAYLOAD="$(cygpath -w "$PAYLOAD")" -DVERSION="$VERSION" \
          -DBRANDING="$(cygpath -w "$BRANDING")" \
+         -DBIND_SCRIPT_SHA256="$BIND_SCRIPT_SHA256" -DBIND_INF_SHA256="$BIND_INF_SHA256" \
          negaflow-scanner-sane.nsi
 
 OUT="$HERE/negaflow-sane-$VERSION-win-x64.exe"

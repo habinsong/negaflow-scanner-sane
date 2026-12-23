@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string_view>
+#include <thread>
 
 #include "process/budget.h"
 
@@ -94,7 +95,10 @@ public:
     [[nodiscard]] SessionError beginScanSession(std::uint64_t* outSessionID,
                                                 std::string_view deviceKey = {});
 
-    /// 세션을 닫는다. **취소 플래그도 지운다.**
+    /// 다른 어댑터 프로세스가 지금 스캔 중인가. 장치를 여는 검색·조회는 그때 시작하지 않는다.
+    [[nodiscard]] static bool scanRunningElsewhere();
+
+    /// 세션을 닫는다. 취소 플래그는 지우지 않는다 — `requestCancellation` 참조.
     void endScanSession(std::uint64_t sessionID);
 
     /// 프로세스를 등록해도 되는가. 등록까지 한 번에 한다.
@@ -111,10 +115,11 @@ public:
     /// 호스트 취소(A). 플래그를 세우고 현재 자식에게 §5 의 3단계를 적용한다.
     ///
     /// 자식이 없으면 플래그만 세운다 — 다음 `adoptChild` 가 거절된다.
+    ///
+    /// **플래그는 내려가지 않는다.** 이 호출의 출처는 콘솔 제어 이벤트와 호스트의
+    /// 취소 이벤트뿐이고 둘 다 "이 명령을 끝내라"는 뜻이다. 신호가 두 scanimage
+    /// 실행 사이(재시도 대기, 다음 노출 패스)에 와도 다음 실행을 띄우지 않는다.
     void requestCancellation();
-
-    /// 유틸리티 실행이 끝났고 세션이 없을 때만 플래그를 지운다.
-    void clearUtilityCancellation();
 
     /// 마지막 취소가 강제 종료로 끝났는가. 복구 절차 판단용(§5.2).
     [[nodiscard]] bool lastCancellationWasForced() const;
@@ -126,8 +131,49 @@ private:
     std::uint64_t nextSessionID_ = 1;
     /// 기계 범위 잠금. 세션 동안만 쥔다. 다른 핸들과 같은 이유로 불투명하다.
     void* machineLock_ = nullptr;  ///< HANDLE (뮤텍스)
+    /// 스캔 중이라는 표식. 소유하지 않고 이름만 살려 둔다.
+    void* scanMarker_ = nullptr;   ///< HANDLE (뮤텍스)
     bool cancellationRequested_ = false;
     bool forcedTermination_ = false;
+};
+
+/// 이 프로세스가 콘솔에 붙어 있는가.
+///
+/// **창의 유무로 판단하지 않는다.** 호스트가 `CREATE_NO_WINDOW` 로 띄우면 콘솔은
+/// 있는데 창이 없어 `GetConsoleWindow()` 가 0 을 준다(실측). 그 값을 믿으면
+/// 자식을 제어 이벤트가 닿지 않게 띄우게 되고 취소가 강제 종료로만 끝난다.
+[[nodiscard]] bool hasAttachedConsole();
+
+/// 호스트가 취소 이벤트의 이름을 넘기는 환경 변수.
+inline constexpr const wchar_t* kCancelEventVariable = L"NEGAFLOW_CANCEL_EVENT";
+
+/// 호스트가 신호하는 취소 이벤트를 기다린다.
+///
+/// GUI 호스트는 창 없는 자식에게 콘솔 제어 이벤트를 보낼 수 없어, 지금까지는
+/// 프로세스 트리를 바로 죽였다. 그러면 `scanimage` 가 `sane_cancel()` 을 부르지
+/// 못한다. 그래서 통로를 하나 더 둔다:
+///
+///   1. 호스트가 수동 리셋 이벤트 `<이름>` 과 `<이름>.ready` 를 만들고
+///      `NEGAFLOW_CANCEL_EVENT=<이름>` 으로 플러그인을 띄운다.
+///   2. 플러그인은 기다리기 시작하면서 `<이름>.ready` 를 신호한다.
+///   3. 호스트는 취소할 때 `ready` 가 서 있으면 `<이름>` 을 신호하고 기다린 뒤에
+///      죽이고, 서 있지 않으면(이 기능이 없는 플러그인) 바로 죽인다.
+///
+/// 변수가 없으면 아무것도 하지 않는다.
+class HostCancellationListener {
+public:
+    explicit HostCancellationListener(ProcessOwnership& owner);
+    ~HostCancellationListener();
+
+    HostCancellationListener(const HostCancellationListener&) = delete;
+    HostCancellationListener& operator=(const HostCancellationListener&) = delete;
+    HostCancellationListener(HostCancellationListener&&) = delete;
+    HostCancellationListener& operator=(HostCancellationListener&&) = delete;
+
+private:
+    void* cancelEvent_ = nullptr;  ///< HANDLE
+    void* stopEvent_ = nullptr;    ///< HANDLE
+    std::thread thread_;
 };
 
 /// 콘솔 제어 핸들러를 설치한다. **한 번만 유효하다.**

@@ -60,6 +60,8 @@ SANE 실행 파일은 설치 파일 안에 들어 있습니다. 따로 받으실
 원래 쓰던 드라이버로 돌아가고, 건너뛰면 통로는 그대로 남습니다. 어느 쪽을 고르든 negaflow
 본체와 사진은 그대로입니다.
 
+설치한 파일만 지웁니다. 플러그인 폴더에 직접 넣은 파일은 남습니다.
+
 ## 스캐너가 안 보일 때
 
 순서대로 확인해 보십시오.
@@ -78,6 +80,8 @@ SANE 실행 파일은 설치 파일 안에 들어 있습니다. 따로 받으실
 
 장치가 잡히면 JSON으로 목록이 나옵니다. 빈 목록이 나오면 SANE 단계에서 못 찾은 것이고,
 오류가 나오면 그 메시지가 원인입니다.
+
+`detect` 자리에 `diagnose` 를 쓰면 플러그인 버전과 사용하는 `scanimage.exe` 를 보여 줍니다. 문제를 알릴 때 이 출력을 함께 적어 주세요.
 
 ## 스캔이 중간에 멈출 때
 
@@ -100,21 +104,30 @@ SANE 실행 파일은 설치 파일 안에 들어 있습니다. 따로 받으실
 
 ```powershell
 git clone https://github.com/habinsong/negaflow-scanner-sane.git
-cd negaflow-scanner-sane\negaflow-windows
+cd negaflow-scanner-sane
 
-cmake --preset x64-release
-cmake --build --preset x64-release
-ctest --preset x64-release --output-on-failure
+cmake -S negaflow-windows -B build -A x64 `
+  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Visual Studio 2022와 CMake 3.28 이상이 필요합니다.
+Visual Studio 2022 이상, CMake 3.25 이상, vcpkg(`VCPKG_ROOT` 지정)가 필요합니다.
 
 설치 파일을 만들 때:
 
-[v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3)의 Windows 대응 소스 압축 파일을 받으세요. 아래 경로에는 압축을 푼 `source/plugin-dependencies` 폴더를 넣습니다. `C:\source\plugin-dependencies`는 예시입니다. 패키징은 TIFF·zlib·RapidJSON 소스를 설치된 vcpkg 버전과 대조합니다. SANE 원본 압축 파일과 동봉 DLL 각각의 소스 패키지·라이선스 전문도 수집합니다. 소스가 없거나 버전이 다르면 패키징이 멈춥니다. MSYS2에서 `zstd`를 실행할 수 있어야 합니다.
+패키징에는 정적으로 링크한 TIFF·zlib·RapidJSON 의 소스 폴더가 필요합니다. [v1.1.3](https://github.com/habinsong/negaflow-scanner-sane/releases/tag/v1.1.3) 의 Windows 대응 소스 압축 파일을 받아, 압축을 푼 `source/plugin-dependencies` 폴더를 넘기세요. 아래의 `C:\source\plugin-dependencies` 는 예시 경로입니다. 패키징은 이 소스를 설치된 vcpkg 버전과 대조합니다. SANE 원본 압축 파일과 동봉 DLL 각각의 소스 패키지·라이선스 전문도 수집합니다. 소스가 없거나 버전이 다르면 패키징이 멈춥니다. MSYS2에서 `zstd`를 실행할 수 있어야 합니다.
 
 ```powershell
-.\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+.\negaflow-windows\scripts\build-installer.ps1 -PluginDependencySources C:\source\plugin-dependencies -Overwrite
+```
+
+설치된 버전이 그 폴더의 버전과 다르면 새 폴더를 먼저 만듭니다. 스크립트는 빌드할 때 vcpkg 가 받아 둔 원본과 레시피, 이전 폴더의 NSIS 소스를 모으며 새로 내려받지 않습니다.
+
+```powershell
+py -3 .\negaflow-windows\scripts\collect-plugin-sources.py --installed .\build\vcpkg_installed `
+  --previous C:\source\plugin-dependencies --output C:\source\plugin-dependencies-new
 ```
 
 ## 관련 문서

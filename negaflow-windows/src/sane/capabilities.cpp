@@ -296,6 +296,18 @@ ScannerCapabilities parseCapabilities(const OptionDump& opts,
                                   ? "현재 스캔 옵션 조합에서 --contrast가 비활성입니다."
                                   : "scanimage -A에 --contrast 옵션이 없습니다.";
     }
+    // 초점은 활성 옵션일 때만 알린다.
+    const auto focusRange = opts.isActive("focus") ? opts.numericRange("focus") : std::nullopt;
+    if (!focusRange.has_value()) {
+        reasons["focus"] = opts.hasOption("focus")
+                               ? "현재 스캔 옵션 조합에서 --focus가 비활성입니다."
+                               : "scanimage -A에 --focus 옵션이 없습니다.";
+    }
+    if (!opts.isActive("autofocus")) {
+        reasons["autofocus"] = opts.hasOption("autofocus")
+                                   ? "현재 스캔 옵션 조합에서 --autofocus가 비활성입니다."
+                                   : "scanimage -A에 --autofocus 옵션이 없습니다.";
+    }
     if (!supportsScanArea) {
         reasons["scanArea"] =
             "scanimage -A에 mm 단위 -x/-y 범위가 없어 요청 영역을 정확히 적용할 수 없습니다.";
@@ -323,6 +335,8 @@ ScannerCapabilities parseCapabilities(const OptionDump& opts,
     caps.supportsLampWarmupStatus = false;
     caps.brightnessRange = brightnessRange;
     caps.contrastRange = contrastRange;
+    caps.focusRange = focusRange;
+    caps.supportsAutofocus = opts.isActive("autofocus");
     caps.hardwareExposureRange = hardwareExposureRange;
     caps.scanOriginXRange = mmRange("l");
     caps.scanOriginYRange = mmRange("t");

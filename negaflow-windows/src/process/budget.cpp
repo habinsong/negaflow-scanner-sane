@@ -23,9 +23,9 @@ std::string_view commandName(Command c) noexcept {
 }
 
 Duration hostCeiling(Command c) noexcept {
-    // 본체 negaflow-windows/docs `10-scanner/plugin-architecture.md` §11.
+    // 본체 `Shell.Core/Scanner/ScannerPluginProcessHost.cs` 의 제한 시간과 같아야 한다.
     switch (c) {
-        case Command::Detect: return ms{90'000};
+        case Command::Detect: return ms{15'000};
         case Command::Capabilities: return ms{180'000};
         case Command::Scan: return ms{7'200'000};
         case Command::Other: return ms{60'000};
@@ -35,7 +35,7 @@ Duration hostCeiling(Command c) noexcept {
 
 std::optional<Duration> totalBudget(Command c) noexcept {
     switch (c) {
-        case Command::Detect: return ms{75'000};        // 90 - 15 여유
+        case Command::Detect: return ms{13'000};         // 15 - 2 여유
         case Command::Capabilities: return ms{150'000};  // 180 - 30 여유
         case Command::Scan: return std::nullopt;         // I-7 — 총 상한 없음
         case Command::Other: return ms{50'000};          // 60 - 10 여유

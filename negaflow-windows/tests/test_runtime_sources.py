@@ -13,6 +13,10 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/collect-runtime-sources.
 SPEC = importlib.util.spec_from_file_location("runtime_sources", SCRIPT)
 collector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(collector)
+ASSEMBLER = SCRIPT.with_name("collect-plugin-sources.py")
+ASSEMBLER_SPEC = importlib.util.spec_from_file_location("plugin_sources", ASSEMBLER)
+assembler = importlib.util.module_from_spec(ASSEMBLER_SPEC)
+ASSEMBLER_SPEC.loader.exec_module(assembler)
 
 
 def archive(path, files):
@@ -115,6 +119,53 @@ class RuntimeSourceTests(unittest.TestCase):
         (self.plugin / "tiff.tar.gz").write_bytes(b"modified source")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             self.collect()
+
+    def test_assembled_static_sources_pass_the_packager(self):
+        installed = self.root / "vcpkg_installed"
+        downloads = self.root / "downloads"
+        trees = self.root / "git-trees"
+        downloads.mkdir()
+        previous = self.root / "previous"
+        previous.mkdir()
+        (previous / "sources.json").write_text("{}")
+
+        def port(name, triplet, resource=None):
+            recipe = trees / (name + "-tree")
+            recipe.mkdir(parents=True)
+            (recipe / "portfile.cmake").write_bytes(b"recipe of " + name.encode())
+            packages = [{"SPDXID": "SPDXRef-port", "versionInfo": "2.0#1",
+                         "downloadLocation": "git+https://github.com/microsoft/vcpkg@" + recipe.name}]
+            if resource:
+                packages.append(resource)
+            share = installed / triplet / "share" / name
+            share.mkdir(parents=True)
+            (share / "vcpkg.spdx.json").write_text(json.dumps({"packages": packages, "files": [
+                {"SPDXID": "SPDXRef-port-file-0", "fileName": "./portfile.cmake",
+                 "checksums": [{"algorithm": "SHA256",
+                                "checksumValue": collector.digest(recipe / "portfile.cmake")}]}]}))
+
+        for name, license_name in assembler.LINKED.items():
+            source = downloads / (name + "-2.0.tar.gz")
+            archive(source, {name + "-2.0/" + license_name: b"original license"})
+            port(name, "x64-windows-static", {
+                "SPDXID": "SPDXRef-resource-0",
+                "downloadLocation": "git+https://github.com/example/" + name + "@v2.0",
+                "checksums": [{"algorithm": "SHA512",
+                               "checksumValue": hashlib.sha512(source.read_bytes()).hexdigest()}]})
+        for name in assembler.BUILD_PORTS:
+            port(name, "x64-windows")
+
+        output = self.root / "assembled"
+        assembler.collect(installed, [downloads], lambda name, tree: [trees / tree],
+                          previous, output, "0" * 40)
+
+        status = self.root / "vcpkg-status"
+        status.write_text("\n\n".join(
+            "Package: " + name + "\nArchitecture: x64-windows-static\nVersion: 2.0\nPort-Version: 1"
+            for name in assembler.LINKED) + "\n")
+        self.plugin = output
+        self.collect(status)
+        self.assertTrue((self.payload / "source/plugin-dependencies/ports/vcpkg-cmake/portfile.cmake").is_file())
 
 
 if __name__ == "__main__":

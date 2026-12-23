@@ -29,10 +29,12 @@ JsonValue encodeAppliedOptions(const AppliedScanOptionsV2& options) {
     j.set("multiExposure", JsonValue::boolean(options.multiExposure));
 
     // **여기가 예외다.** 값이 없어도 키를 쓴다. 호스트가 필수로 요구한다.
-    // 이 셋을 setIfPresent 로 바꾸면 인수 gate 에서 걸린다.
+    // 이 키들을 setIfPresent 로 바꾸면 인수 gate 에서 걸린다.
     j.setOrNull("hardwareExposureTime", options.hardwareExposureTime);
     j.setOrNull("brightnessAdjustment", options.brightnessAdjustment);
     j.setOrNull("contrastAdjustment", options.contrastAdjustment);
+    j.setOrNull("autofocus", options.autofocus);
+    j.setOrNull("focusPosition", options.focusPosition);
 
     j.set("outputRawTIFF", JsonValue::boolean(options.outputRawTIFF));
     return j;
@@ -67,6 +69,7 @@ JsonValue encodeScanEvent(const ScanEventV2& event) {
     if (event.appliedOptions) {
         j.set("appliedOptions", encodeAppliedOptions(*event.appliedOptions));
     }
+    j.setIfPresent("infraredFailure", event.infraredFailure);
     return j;
 }
 
